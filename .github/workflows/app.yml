@@ -22,6 +22,7 @@ jobs:
   probar:
     needs: crear
     runs-on: ubuntu-latest
+    timeout-minutes: 15 # si GitHub se atasca, que no se quede esperando
     strategy:
       fail-fast: false
       matrix:
