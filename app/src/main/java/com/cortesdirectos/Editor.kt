@@ -107,11 +107,12 @@ class Editor(private val contexto: Context, private val video: Uri) {
     }
 
     private fun componer(escenas: List<Escena>, opciones: Opciones, total: Long): Composition {
+        val cuentaPartes = Cuenta()
         val partes = escenas.mapIndexed { i, escena ->
             // Solo la primera parte: así todo el sonido se adelanta lo mismo que luego atrasa el compresor.
             val omitir = if (i == 0) SILENCIO_DEL_COMPRESOR else 0
             // El sonido baja y sube en la mitad de tiempo que la imagen, para no comerse palabras.
-            val volumen = Volumen(escena.duracion, omitir) { t ->
+            val volumen = Volumen(cuentaPartes, escena.inicio, escena.duracion, omitir) { t ->
                 nivel(t, escena.duracion, escena.entrada / 2, escena.salida / 2)
             }
             EditedMediaItem.Builder(recorte(video, escena.corte.inicio, escena.corte.fin))
@@ -126,9 +127,12 @@ class Editor(private val contexto: Context, private val video: Uri) {
                 leerDatos(uri)?.duracion?.takeIf { it > 0 } ?: throw ErrorDeCorte("No pude leer la canción ${i + 1}. Quítala o elige otra.")
             }
             val turnos = repartirMusica(duraciones, total)
+            val cuentaMusica = Cuenta()
+            var inicio = 0L
             val musica = turnos.mapIndexed { i, turno ->
                 val final = if (i == turnos.lastIndex) FUNDIDO_MUSICA.coerceAtMost(turno.duracion) else 0
-                val volumen = Volumen(turno.duracion) { t -> opciones.volumenMusica / 100f * nivel(t, turno.duracion, 0, final) }
+                val volumen = Volumen(cuentaMusica, inicio, turno.duracion) { t -> opciones.volumenMusica / 100f * nivel(t, turno.duracion, 0, final) }
+                inicio += turno.duracion
                 EditedMediaItem.Builder(recorte(canciones[turno.cancion], 0, turno.duracion))
                     .setRemoveVideo(true) // algunas canciones traen la portada como si fuera video
                     .setEffects(Effects(listOf<AudioProcessor>(volumen), emptyList()))
@@ -179,14 +183,20 @@ class Editor(private val contexto: Context, private val video: Uri) {
  */
 private const val SILENCIO_DEL_COMPRESOR = 2048 + 1024
 
+/** Cuánto sonido lleva escrito una fila de partes o de canciones, en microsegundos. */
+private class Cuenta(var tiempo: Double = 0.0)
+
 /**
- * Cambia el volumen a lo largo del tiempo y deja el sonido con la duración exacta.
+ * Cambia el volumen a lo largo del tiempo y termina el sonido en el momento exacto.
  * Media3 lee el sonido en paquetes de 23 ms y no recorta lo que sobra. Sin este ajuste,
  * el sobrante de cada parte se sumaría y la voz se iría atrasando respecto a la imagen.
+ * La [cuenta] es la misma para toda la fila: si a una parte le falta algo, la siguiente lo recupera.
  * [omitir] quita valores del principio; cuentan como si hubieran sonado.
  */
 @OptIn(UnstableApi::class)
 private class Volumen(
+    private val cuenta: Cuenta,
+    private val inicio: Long,
     private val duracion: Long,
     private val omitir: Int = 0,
     private val nivelEn: (Long) -> Float,
@@ -198,21 +208,20 @@ private class Volumen(
         return formato
     }
 
-    private val maximo: Long get() = duracion * inputAudioFormat.sampleRate / SEGUNDO
-
     override fun queueInput(entrada: ByteBuffer) {
         val salida = replaceOutputBuffer(entrada.remaining())
         val canales = inputAudioFormat.channelCount
-        while (entrada.remaining() >= canales * 2) {
-            val posicion = leidos++
-            if (posicion < omitir || posicion >= maximo) {
+        val paso = SEGUNDO.toDouble() / inputAudioFormat.sampleRate // lo que dura cada valor
+        while (entrada.remaining() >= canales * 2 && cuenta.tiempo < inicio + duracion) {
+            if (leidos++ < omitir) {
                 entrada.position(entrada.position() + canales * 2)
-                continue
+            } else {
+                val nivel = nivelEn(cuenta.tiempo.toLong() - inicio)
+                repeat(canales) { salida.putShort((entrada.getShort() * nivel).toInt().toShort()) }
             }
-            val nivel = nivelEn(posicion * SEGUNDO / inputAudioFormat.sampleRate)
-            repeat(canales) { salida.putShort((entrada.getShort() * nivel).toInt().toShort()) }
+            cuenta.tiempo += paso
         }
-        entrada.position(entrada.limit())
+        entrada.position(entrada.limit()) // lo que sobra se descarta
         salida.flip()
     }
 
