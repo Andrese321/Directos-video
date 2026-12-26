@@ -107,9 +107,11 @@ class Editor(private val contexto: Context, private val video: Uri) {
     }
 
     private fun componer(escenas: List<Escena>, opciones: Opciones, total: Long): Composition {
-        val partes = escenas.map { escena ->
+        val partes = escenas.mapIndexed { i, escena ->
+            // Solo la primera parte: así todo el sonido se adelanta lo mismo que luego atrasa el compresor.
+            val omitir = if (i == 0) SILENCIO_DEL_COMPRESOR else 0
             // El sonido baja y sube en la mitad de tiempo que la imagen, para no comerse palabras.
-            val volumen = Volumen(escena.duracion, SILENCIO_DEL_COMPRESOR) { t ->
+            val volumen = Volumen(escena.duracion, omitir) { t ->
                 nivel(t, escena.duracion, escena.entrada / 2, escena.salida / 2)
             }
             EditedMediaItem.Builder(recorte(video, escena.corte.inicio, escena.corte.fin))
@@ -177,7 +179,7 @@ private const val SILENCIO_DEL_COMPRESOR = 2048
  * Cambia el volumen a lo largo del tiempo y deja el sonido con la duración exacta.
  * Media3 lee el sonido en paquetes de 23 ms y no recorta lo que sobra. Sin este ajuste,
  * el sobrante de cada parte se sumaría y la voz se iría atrasando respecto a la imagen.
- * [omitir] quita valores del principio, para compensar el silencio del compresor.
+ * [omitir] quita valores del principio; cuentan como si hubieran sonado.
  */
 @OptIn(UnstableApi::class)
 private class Volumen(
@@ -186,7 +188,6 @@ private class Volumen(
     private val nivelEn: (Long) -> Float,
 ) : BaseAudioProcessor() {
     private var leidos = 0L
-    private var escritos = 0L
 
     override fun onConfigure(formato: AudioProcessor.AudioFormat): AudioProcessor.AudioFormat {
         if (formato.encoding != C.ENCODING_PCM_16BIT) throw AudioProcessor.UnhandledAudioFormatException(formato)
@@ -199,29 +200,19 @@ private class Volumen(
         val salida = replaceOutputBuffer(entrada.remaining())
         val canales = inputAudioFormat.channelCount
         while (entrada.remaining() >= canales * 2) {
-            if (leidos++ < omitir || escritos >= maximo) {
+            val posicion = leidos++
+            if (posicion < omitir || posicion >= maximo) {
                 entrada.position(entrada.position() + canales * 2)
                 continue
             }
-            val nivel = nivelEn(escritos * SEGUNDO / inputAudioFormat.sampleRate)
+            val nivel = nivelEn(posicion * SEGUNDO / inputAudioFormat.sampleRate)
             repeat(canales) { salida.putShort((entrada.getShort() * nivel).toInt().toShort()) }
-            escritos++
         }
         entrada.position(entrada.limit())
         salida.flip()
     }
 
-    override fun onQueueEndOfStream() {
-        // Si faltó sonido para llegar a la duración, se completa con silencio (son milésimas).
-        val falta = (maximo - escritos).coerceIn(0, inputAudioFormat.sampleRate.toLong()).toInt()
-        if (falta == 0) return
-        val bytes = falta * inputAudioFormat.channelCount * 2
-        replaceOutputBuffer(bytes).apply { put(ByteArray(bytes)) }.flip()
-        escritos += falta
-    }
-
     override fun onFlush() {
         leidos = 0
-        escritos = 0
     }
 }

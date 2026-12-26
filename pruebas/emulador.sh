@@ -30,5 +30,12 @@ nombre=$(adb shell ls /sdcard/Movies/Cortes | tr -d '\r')
 adb pull "/sdcard/Movies/Cortes/$nombre" "$videos/cortado.mp4" >/dev/null
 echo "Resultado: $nombre"
 revisor=verificar.py
-case $caso in *edit*|mudo) revisor=verificar_edicion.py ;; esac
+case $caso in *edit*|mudo)
+  revisor=verificar_edicion.py
+  # Imagen para comparar a la vista: arriba el original, abajo el resultado.
+  desde=$(grep -m1 -oE '^[0-9]+:[0-9]+:[0-9]+' "pruebas/$caso.txt")
+  ffmpeg -v error -y -ss "$desde" -i "$videos/$caso.mp4" -i "$videos/cortado.mp4" -filter_complex \
+    "[0:v]trim=start=1,scale=640:360,format=rgb24[a];[1:v]trim=start=1,scale=640:360,format=rgb24[b];[a][b]vstack" \
+    -frames:v 1 resultado/4-comparar.png
+esac
 python3 pruebas/$revisor "$videos/$caso.mp4" "$videos/cortado.mp4" "pruebas/$caso.txt" resultado/capitulos.txt
