@@ -5,6 +5,7 @@ import android.app.NotificationChannel
 import android.app.NotificationManager
 import android.app.PendingIntent
 import android.app.Service
+import android.content.ClipData
 import android.content.ContentValues
 import android.content.Context
 import android.content.Intent
@@ -17,6 +18,11 @@ import android.os.SystemClock
 import android.provider.MediaStore
 import android.system.ErrnoException
 import android.system.OsConstants
+import android.util.Log
+import androidx.annotation.OptIn
+import androidx.media3.common.util.UnstableApi
+import androidx.media3.transformer.ExportException
+import java.io.File
 import kotlin.concurrent.thread
 
 /**
@@ -40,6 +46,11 @@ class ServicioCorte : Service() {
 
         val video = intent?.data
         val texto = intent?.getStringExtra(TEXTO)
+        val opciones = Opciones(
+            transiciones = intent?.getBooleanExtra(TRANSICIONES, false) ?: false,
+            canciones = intent?.getStringArrayListExtra(CANCIONES).orEmpty(),
+            volumenMusica = intent?.getIntExtra(VOLUMEN, 20) ?: 20,
+        )
         if (video == null || texto == null) {
             stopSelf()
             return START_NOT_STICKY
@@ -58,7 +69,7 @@ class ServicioCorte : Service() {
                 .newWakeLock(PowerManager.PARTIAL_WAKE_LOCK, "cortes:cortador")
             despierto.acquire(3 * 60 * 60 * 1000L)
             val final = try {
-                trabajar(video, texto)
+                trabajar(video, texto, opciones)
             } catch (e: Cancelado) {
                 Estado.Reposo
             } catch (e: ErrorDeCorte) {
@@ -83,7 +94,7 @@ class ServicioCorte : Service() {
         super.onDestroy()
     }
 
-    private fun trabajar(video: Uri, texto: String): Estado {
+    private fun trabajar(video: Uri, texto: String, opciones: Opciones): Estado {
         val archivo = leerCortes(texto)
         val comienzo = SystemClock.elapsedRealtime()
         val nombre = nombreDeArchivo(archivo.titulo) + ".mp4"
@@ -97,21 +108,33 @@ class ServicioCorte : Service() {
         val destino = contentResolver.insert(coleccion, datos)
             ?: throw ErrorDeCorte("No pude crear el video nuevo en la galería.")
 
+        var ultimoAviso = 0L
+        val avisar = { hecho: Long, total: Long, corte: Corte ->
+            val ahora = SystemClock.elapsedRealtime()
+            if (ahora - ultimoAviso >= 1000) {
+                ultimoAviso = ahora
+                val pasado = ahora - comienzo
+                val restante = if (pasado > 2000 && hecho > 0) pasado * (total - hecho) / hecho / 1000 else null
+                val estado = Estado.Trabajando(
+                    (hecho * 100 / total).toInt(), archivo.cortes.indexOfFirst { it.inicio == corte.inicio } + 1,
+                    archivo.cortes.size, corte.descripcion, restante,
+                )
+                Progreso.publicar(estado)
+                getSystemService(NotificationManager::class.java).notify(1, notificacion(estado))
+            }
+        }
+
+        // Media3 escribe en un archivo propio de la app. Al terminar se copia a la galería y se borra.
+        val temporal = File(externalCacheDir ?: cacheDir, "editando.mp4")
         try {
-            var ultimoAviso = 0L
-            val resultado = contentResolver.openFileDescriptor(destino, "rw")!!.use { salida ->
-                Cortador(this, video).cortar(archivo.cortes, salida.fileDescriptor, { cancelado }) { copiado, total, corte ->
-                    val ahora = SystemClock.elapsedRealtime()
-                    if (ahora - ultimoAviso >= 1000) {
-                        ultimoAviso = ahora
-                        val pasado = ahora - comienzo
-                        val restante = if (pasado > 2000 && copiado > 0) pasado * (total - copiado) / copiado / 1000 else null
-                        val estado = Estado.Trabajando(
-                            (copiado * 100 / total).toInt(), archivo.cortes.indexOf(corte) + 1,
-                            archivo.cortes.size, corte.descripcion, restante,
-                        )
-                        Progreso.publicar(estado)
-                        getSystemService(NotificationManager::class.java).notify(1, notificacion(estado))
+            val resultado = if (opciones.soloCopiar) {
+                contentResolver.openFileDescriptor(destino, "rw")!!.use { salida ->
+                    Cortador(this, video).cortar(archivo.cortes, salida.fileDescriptor, { cancelado }, avisar)
+                }
+            } else {
+                Editor(this, video).editar(archivo.cortes, opciones, temporal, { cancelado }, avisar).also {
+                    contentResolver.openOutputStream(destino, "w")!!.use { salida ->
+                        temporal.inputStream().use { it.copyTo(salida, 1024 * 1024) }
                     }
                 }
             }
@@ -120,15 +143,20 @@ class ServicioCorte : Service() {
         } catch (e: Exception) {
             contentResolver.delete(destino, null, null) // no dejar un video a medias
             throw e
+        } finally {
+            temporal.delete()
         }
     }
 
+    @OptIn(UnstableApi::class)
     private fun explicar(e: Exception): String {
         val sinEspacio = generateSequence<Throwable>(e) { it.cause }
             .any { it is ErrnoException && it.errno == OsConstants.ENOSPC }
         val libre = Environment.getExternalStorageDirectory().usableSpace / 1_000_000
+        if (e is ExportException) Log.e("Cortes", "Media3 falló", e)
+        val detalle = if (e is ExportException) e.errorCodeName else "${e.javaClass.simpleName} ${e.message.orEmpty()}"
         return if (sinEspacio || libre < 100) "No queda espacio en el teléfono. Libera un poco e inténtalo otra vez."
-        else "Algo falló al cortar: ${e.javaClass.simpleName} ${e.message.orEmpty()}"
+        else "Algo falló al cortar: $detalle"
     }
 
     private fun notificacion(estado: Estado): Notification {
@@ -158,11 +186,23 @@ class ServicioCorte : Service() {
     companion object {
         private const val CANAL = "avance"
         private const val TEXTO = "texto"
+        private const val TRANSICIONES = "transiciones"
+        private const val CANCIONES = "canciones"
+        private const val VOLUMEN = "volumen"
         private const val CANCELAR = "cancelar"
 
-        fun intentCortar(contexto: Context, video: Uri, texto: String): Intent =
+        fun intentCortar(contexto: Context, video: Uri, texto: String, opciones: Opciones): Intent =
             Intent(contexto, ServicioCorte::class.java).setData(video).putExtra(TEXTO, texto)
+                .putExtra(TRANSICIONES, opciones.transiciones)
+                .putStringArrayListExtra(CANCIONES, ArrayList(opciones.canciones))
+                .putExtra(VOLUMEN, opciones.volumenMusica)
                 .addFlags(Intent.FLAG_GRANT_READ_URI_PERMISSION)
+                .apply {
+                    // Pasa también el permiso para leer cada canción.
+                    opciones.canciones.map(Uri::parse).forEach { uri ->
+                        clipData?.addItem(ClipData.Item(uri)) ?: run { clipData = ClipData.newRawUri("canciones", uri) }
+                    }
+                }
 
         fun intentCancelar(contexto: Context): Intent =
             Intent(contexto, ServicioCorte::class.java).setAction(CANCELAR)

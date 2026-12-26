@@ -1,0 +1,33 @@
+package com.cortesdirectos
+
+import org.junit.Assert.assertEquals
+import org.junit.Assert.assertTrue
+import org.junit.Test
+
+class EdicionTest {
+    private fun corte(capitulo: String, a: Int, b: Int) = Corte(capitulo, a * SEGUNDO, b * SEGUNDO, "")
+
+    @Test fun elFundidoEsMasLargoAlCambiarDeCapitulo() {
+        val escenas = montar(listOf(corte("A", 10, 20), corte("A", 30, 34), corte("B", 50, 51)), true)
+        assertEquals(listOf(0L, 10 * SEGUNDO, 14 * SEGUNDO), escenas.map { it.inicio })
+        assertEquals(listOf(0L, 200_000L, 250_000L), escenas.map { it.entrada }) // la última dura 1 s: un cuarto
+        assertEquals(listOf(200_000L, 500_000L, 250_000L), escenas.map { it.salida })
+        assertEquals(1f, brillo(escenas, 0))
+        assertEquals(0f, brillo(escenas, 10 * SEGUNDO))
+        assertEquals(0.5f, brillo(escenas, 10 * SEGUNDO + 100_000), 0.01f)
+        assertEquals(1f, brillo(escenas, 12 * SEGUNDO))
+    }
+
+    @Test fun sinTransicionesNoSeOscurece() {
+        val escenas = montar(listOf(corte("A", 0, 5), corte("B", 9, 12)), false)
+        assertTrue((0..8).all { brillo(escenas, it * SEGUNDO) == 1f })
+    }
+
+    @Test fun lasCancionesCubrenTodoElVideo() {
+        val turnos = repartirMusica(listOf(10L, 7L), 30)
+        assertEquals(listOf(Turno(0, 10), Turno(1, 7), Turno(0, 10), Turno(1, 3)), turnos)
+        assertEquals(listOf(Turno(0, 5)), repartirMusica(listOf(10L, 7L), 5))
+        assertTrue(repartirMusica(emptyList(), 5).isEmpty())
+        assertTrue(repartirMusica(listOf(0L), 5).isEmpty())
+    }
+}

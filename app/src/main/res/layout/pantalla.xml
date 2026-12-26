@@ -28,7 +28,21 @@
         <TextView android:id="@+id/nombreVideo" style="@style/Texto" android:text="Todavía no elegiste el video." />
         <Button android:id="@+id/botonElegirVideo" style="@style/Boton" android:text="Elegir el video" />
 
-        <TextView style="@style/Paso" android:text="3. Revisa y corta" />
+        <TextView style="@style/Paso" android:text="3. Música y transiciones" />
+        <Switch android:id="@+id/transiciones" android:layout_width="match_parent" android:layout_height="wrap_content"
+            android:checked="true" android:minHeight="48dp" android:text="Transiciones suaves" android:textSize="15sp" />
+        <TextView android:id="@+id/explicacionModo" style="@style/Texto" android:layout_marginBottom="12dp" />
+        <TextView android:id="@+id/listaCanciones" style="@style/Texto" />
+        <LinearLayout android:id="@+id/panelVolumen" android:layout_width="match_parent"
+            android:layout_height="wrap_content" android:layout_marginTop="12dp" android:orientation="vertical" android:visibility="gone">
+            <TextView android:id="@+id/textoVolumen" style="@style/Texto" android:labelFor="@+id/volumen" />
+            <SeekBar android:id="@+id/volumen" android:layout_width="match_parent" android:layout_height="48dp"
+                android:max="100" android:progress="20" />
+            <Button android:id="@+id/botonQuitarCanciones" style="@style/Boton" android:text="Quitar las canciones" />
+        </LinearLayout>
+        <Button android:id="@+id/botonAgregarCanciones" style="@style/Boton" android:text="Añadir canciones" />
+
+        <TextView style="@style/Paso" android:text="4. Revisa y corta" />
         <TextView android:id="@+id/resumen" style="@style/Texto" />
         <TextView android:id="@+id/textoFallo" style="@style/Texto" android:layout_marginTop="12dp"
             android:textColor="#D32F2F" android:textStyle="bold" android:visibility="gone" />

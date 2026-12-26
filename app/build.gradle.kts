@@ -5,7 +5,7 @@ plugins {
 
 android {
     namespace = "com.cortesdirectos"
-    compileSdk = 34
+    compileSdk = 35 // lo pide Media3
 
     defaultConfig {
         applicationId = "com.cortesdirectos"
@@ -32,6 +32,10 @@ android {
 }
 
 dependencies {
+    // Media3: la biblioteca de Google que vuelve a comprimir el video con transiciones y música.
+    implementation("androidx.media3:media3-transformer:1.8.0")
+    implementation("androidx.media3:media3-effect:1.8.0")
+    implementation("androidx.media3:media3-common:1.8.0")
     testImplementation("junit:junit:4.13.2")
     androidTestImplementation("androidx.test:runner:1.6.2")
 }

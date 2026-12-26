@@ -1,0 +1,11 @@
+PRUEBA SIN SONIDO
+
+Principio
+0:00:03 - 0:00:08 | Primera parte
+
+Mitad
+0:00:21 - 0:00:27 | Segunda parte
+0:00:28 - 0:00:32 | Tercera, corta
+
+Final
+0:00:50 - 0:00:57 | Última parte

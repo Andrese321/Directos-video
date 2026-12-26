@@ -1,0 +1,11 @@
+PRUEBA DE EDICION DE SEIS HORAS
+
+Principio
+0:00:02 - 0:00:07 | Saludo
+
+Mitad
+2:10:07 - 2:10:14 | Mitad
+2:12:31 - 2:12:35 | Corta
+
+Después de los 4 GB
+6:08:01 - 6:08:07 | Despedida

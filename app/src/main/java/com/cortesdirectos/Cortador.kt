@@ -14,7 +14,17 @@ class ErrorDeCorte(mensaje: String) : Exception(mensaje)
 
 class Cancelado : Exception()
 
-data class Resultado(val duracion: Long, val capitulos: List<Capitulo>, val mayorAdelanto: Long)
+/** [mayorAdelanto] es lo que más se adelantó un corte, o null si quedaron exactos. */
+data class Resultado(val duracion: Long, val capitulos: List<Capitulo>, val mayorAdelanto: Long?)
+
+fun comprobarDuracion(cortes: List<Corte>, duracion: Long) {
+    cortesFueraDelVideo(cortes, duracion).firstOrNull()?.let {
+        throw ErrorDeCorte(
+            "El corte ${comoReloj(it.inicio)} - ${comoReloj(it.fin)} se sale del video, " +
+                "que dura ${comoReloj(duracion)}. ¿Elegiste el directo correcto?"
+        )
+    }
+}
 
 /**
  * Copia las partes elegidas a un MP4 nuevo, sin volver a comprimir.
@@ -38,13 +48,7 @@ class Cortador(private val contexto: Context, private val video: Uri) {
         var muxer: MediaMuxer? = null
         try {
             sonido = abrir("audio/")
-            val duracion = imagen.formato.getLong(MediaFormat.KEY_DURATION)
-            cortesFueraDelVideo(cortes, duracion).firstOrNull()?.let {
-                throw ErrorDeCorte(
-                    "El corte ${comoReloj(it.inicio)} - ${comoReloj(it.fin)} se sale del video, " +
-                        "que dura ${comoReloj(duracion)}. ¿Elegiste el directo correcto?"
-                )
-            }
+            comprobarDuracion(cortes, imagen.formato.getLong(MediaFormat.KEY_DURATION))
 
             val tramos = planear(cortes) { inicio ->
                 imagen.extractor.seekTo(inicio, MediaExtractor.SEEK_TO_PREVIOUS_SYNC)

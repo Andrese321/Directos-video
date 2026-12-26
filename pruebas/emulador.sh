@@ -1,6 +1,6 @@
 #!/bin/bash
 # Instala la app en el Android simulado, corta un video y revisa el resultado.
-# Uso: emulador.sh carpeta-de-videos corto|largo|seis
+# Uso: emulador.sh carpeta-de-videos corto|largo|seis|editar|mudo|editarseis
 set -eu
 videos=$1
 caso=$2
@@ -12,6 +12,7 @@ adb shell pm grant $app android.permission.POST_NOTIFICATIONS 2>/dev/null || tru
 df -h / | tail -1
 adb push "$videos/$caso.mp4" "/data/local/tmp/$caso.mp4" >/dev/null
 adb push "pruebas/$caso.txt" "/data/local/tmp/$caso.txt" >/dev/null
+adb push "$videos/cancion1.mp3" "$videos/cancion2.m4a" /data/local/tmp/ >/dev/null
 adb logcat -c || true
 adb shell am instrument -w -e caso "$caso" $app.test/androidx.test.runner.AndroidJUnitRunner | tee resultado/prueba.log
 adb logcat -d > resultado/logcat.txt || true
@@ -22,10 +23,12 @@ for f in 1-revisar.png 2-avance.png 3-listo.png capitulos.txt; do
 done
 grep "System.out: $caso:" resultado/logcat.txt || true
 if ! grep -q "^OK (" resultado/prueba.log; then
-  grep -E "cortesdirectos|MediaMetadata|MediaExtractor|MPEG4|avc: +denied" resultado/logcat.txt | tail -40
+  grep -E "cortesdirectos|MediaMetadata|MediaExtractor|MPEG4|Cortes|Transformer|AndroidRuntime|avc: +denied" resultado/logcat.txt | tail -40
   exit 1
 fi
 nombre=$(adb shell ls /sdcard/Movies/Cortes | tr -d '\r')
 adb pull "/sdcard/Movies/Cortes/$nombre" "$videos/cortado.mp4" >/dev/null
 echo "Resultado: $nombre"
-python3 pruebas/verificar.py "$videos/$caso.mp4" "$videos/cortado.mp4" "pruebas/$caso.txt" resultado/capitulos.txt
+revisor=verificar.py
+case $caso in *edit*|mudo) revisor=verificar_edicion.py ;; esac
+python3 pruebas/$revisor "$videos/$caso.mp4" "$videos/cortado.mp4" "pruebas/$caso.txt" resultado/capitulos.txt

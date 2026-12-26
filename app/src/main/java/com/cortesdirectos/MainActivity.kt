@@ -17,9 +17,14 @@ import android.widget.Button
 import android.widget.EditText
 import android.widget.ProgressBar
 import android.widget.ScrollView
+import android.widget.SeekBar
+import android.widget.Switch
 import android.widget.TextView
 import android.widget.Toast
 import kotlin.concurrent.thread
+
+/** Una canción de fondo elegida por la persona. */
+private data class Cancion(val uri: Uri, val nombre: String, val duracion: Long)
 
 /** La única pantalla: cortes, video, revisar y cortar. */
 class MainActivity : Activity() {
@@ -29,7 +34,11 @@ class MainActivity : Activity() {
     private lateinit var nombreVideo: TextView
     private lateinit var botonCortar: Button
 
+    private lateinit var transiciones: Switch
+    private lateinit var volumen: SeekBar
+
     private var video: Uri? = null
+    private val canciones = mutableListOf<Cancion>()
     private var duracionVideo: Long? = null
     private var estabaTrabajando = false
 
@@ -41,8 +50,22 @@ class MainActivity : Activity() {
         nombreVideo = findViewById(R.id.nombreVideo)
         botonCortar = findViewById(R.id.botonCortar)
 
+        transiciones = findViewById(R.id.transiciones)
+        volumen = findViewById(R.id.volumen)
+
         findViewById<Button>(R.id.botonAbrirCortes).setOnClickListener { elegir("*/*", PEDIR_CORTES) }
         findViewById<Button>(R.id.botonElegirVideo).setOnClickListener { elegir("video/*", PEDIR_VIDEO) }
+        findViewById<Button>(R.id.botonAgregarCanciones).setOnClickListener { elegir("audio/*", PEDIR_CANCIONES) }
+        findViewById<Button>(R.id.botonQuitarCanciones).setOnClickListener {
+            canciones.clear()
+            revisar()
+        }
+        transiciones.setOnCheckedChangeListener { _, _ -> revisar() }
+        volumen.setOnSeekBarChangeListener(object : SeekBar.OnSeekBarChangeListener {
+            override fun onProgressChanged(barra: SeekBar?, valor: Int, tocada: Boolean) = revisar()
+            override fun onStartTrackingTouch(barra: SeekBar?) = Unit
+            override fun onStopTrackingTouch(barra: SeekBar?) = Unit
+        })
         findViewById<Button>(R.id.botonCancelar).setOnClickListener {
             startService(ServicioCorte.intentCancelar(this))
         }
@@ -54,12 +77,14 @@ class MainActivity : Activity() {
         })
 
         guardado?.getString("video")?.let { usarVideo(Uri.parse(it)) }
+        guardado?.getStringArrayList("canciones")?.let { lista -> agregarCanciones(lista.map(Uri::parse)) }
         revisar()
     }
 
     override fun onSaveInstanceState(salida: Bundle) {
         super.onSaveInstanceState(salida)
         video?.let { salida.putString("video", it.toString()) }
+        salida.putStringArrayList("canciones", ArrayList(canciones.map { it.uri.toString() }))
     }
 
     override fun onStart() {
@@ -75,13 +100,23 @@ class MainActivity : Activity() {
 
     private fun elegir(tipo: String, codigo: Int) {
         val pedir = Intent(Intent.ACTION_OPEN_DOCUMENT).addCategory(Intent.CATEGORY_OPENABLE).setType(tipo)
+            .putExtra(Intent.EXTRA_ALLOW_MULTIPLE, codigo == PEDIR_CANCIONES)
         startActivityForResult(pedir, codigo)
     }
 
     override fun onActivityResult(codigo: Int, respuesta: Int, datos: Intent?) {
         super.onActivityResult(codigo, respuesta, datos)
-        val uri = datos?.data ?: return
-        if (respuesta != RESULT_OK) return
+        if (respuesta != RESULT_OK || datos == null) return
+        if (codigo == PEDIR_CANCIONES) {
+            // Si eliges varias llegan en clipData; si eliges una, en data.
+            val elegidas = datos.clipData?.let { lista -> List(lista.itemCount) { lista.getItemAt(it).uri } } ?: listOfNotNull(datos.data)
+            elegidas.forEach { uri ->
+                runCatching { contentResolver.takePersistableUriPermission(uri, Intent.FLAG_GRANT_READ_URI_PERMISSION) }
+            }
+            agregarCanciones(elegidas)
+            return
+        }
+        val uri = datos.data ?: return
         if (codigo == PEDIR_VIDEO) {
             // Guardar el permiso, para poder leer el video aunque se cierre la pantalla.
             runCatching { contentResolver.takePersistableUriPermission(uri, Intent.FLAG_GRANT_READ_URI_PERMISSION) }
@@ -117,20 +152,8 @@ class MainActivity : Activity() {
         nombreVideo.text = "Leyendo el video…"
         revisar()
         thread {
-            val nombre = runCatching {
-                contentResolver.query(uri, arrayOf(OpenableColumns.DISPLAY_NAME), null, null, null)?.use {
-                    if (it.moveToFirst()) it.getString(0) else null
-                }
-            }.getOrNull() ?: uri.lastPathSegment ?: "Video"
-            val duracion = runCatching {
-                val lector = MediaMetadataRetriever()
-                try {
-                    lector.setDataSource(this, uri)
-                    lector.extractMetadata(MediaMetadataRetriever.METADATA_KEY_DURATION)?.toLong()?.times(1000)
-                } finally {
-                    lector.release()
-                }
-            }.getOrNull()
+            val nombre = nombreDe(uri)
+            val duracion = duracionDe(uri)
             runOnUiThread {
                 if (video == uri) {
                     duracionVideo = duracion
@@ -141,6 +164,50 @@ class MainActivity : Activity() {
                 }
             }
         }
+    }
+
+    /** Añade canciones al final de la lista, en el orden en que llegan. */
+    fun agregarCanciones(uris: List<Uri>) {
+        thread {
+            val leidas = uris.map { Cancion(it, nombreDe(it), duracionDe(it) ?: 0) }
+            runOnUiThread {
+                canciones += leidas.filter { it.duracion > 0 }
+                leidas.filter { it.duracion <= 0 }.forEach { avisar("No pude leer «${it.nombre}».") }
+                revisar()
+            }
+        }
+    }
+
+    private fun nombreDe(uri: Uri): String = runCatching {
+        contentResolver.query(uri, arrayOf(OpenableColumns.DISPLAY_NAME), null, null, null)?.use {
+            if (it.moveToFirst()) it.getString(0) else null
+        }
+    }.getOrNull() ?: uri.lastPathSegment ?: "Sin nombre"
+
+    private fun duracionDe(uri: Uri): Long? = runCatching {
+        val lector = MediaMetadataRetriever()
+        try {
+            lector.setDataSource(this, uri)
+            lector.extractMetadata(MediaMetadataRetriever.METADATA_KEY_DURATION)?.toLong()?.times(1000)
+        } finally {
+            lector.release()
+        }
+    }.getOrNull()
+
+    private fun opciones() = Opciones(transiciones.isChecked, canciones.map { it.uri.toString() }, volumen.progress)
+
+    /** Dice qué canciones hay y si alcanzan para todo el video. */
+    private fun textoDeMusica(duracionFinal: Long): String {
+        if (canciones.isEmpty()) return "Sin música. Puedes añadir una o varias canciones; suenan en este orden."
+        val lista = canciones.mapIndexed { i, c -> "${i + 1}. ${c.nombre} (${comoReloj(c.duracion)})" }.joinToString("\n")
+        val total = canciones.sumOf { it.duracion }
+        val alcanza = when {
+            duracionFinal == 0L -> "Duran ${comoReloj(total)}."
+            total >= duracionFinal -> "Duran ${comoReloj(total)}: cubren todo el video."
+            else -> "Duran ${comoReloj(total)}. Faltan ${comoReloj(duracionFinal - total)} para cubrir el video: " +
+                "añade más, o se repetirán desde la primera."
+        }
+        return "$lista\n\n$alcanza"
     }
 
     /** Comprueba los cortes y activa el botón solo si todo está bien. */
@@ -158,6 +225,13 @@ class MainActivity : Activity() {
             archivo.cortes.isEmpty() -> "No encontré cortes. Deben ser así:\n0:03:22 - 0:04:21 | Descripción"
             else -> listaDePartes(archivo)
         }
+        val hayMusica = canciones.isNotEmpty()
+        findViewById<TextView>(R.id.listaCanciones).text = textoDeMusica(archivo.duracion)
+        findViewById<View>(R.id.panelVolumen).visibility = if (hayMusica) View.VISIBLE else View.GONE
+        findViewById<TextView>(R.id.textoVolumen).text = "Volumen de la música: ${volumen.progress} %"
+        findViewById<TextView>(R.id.explicacionModo).text =
+            if (opciones().soloCopiar) "Modo rápido: suele tardar menos de dos minutos, pero cada parte puede empezar unos segundos antes."
+            else "Los cortes quedan exactos. Tarda más, porque hay que crear el video de nuevo."
         botonCortar.isEnabled = problemas.isEmpty() && archivo.cortes.isNotEmpty() &&
             duracionVideo != null && Progreso.estado !is Estado.Trabajando
     }
@@ -177,7 +251,7 @@ class MainActivity : Activity() {
     private fun cortar() {
         val elegido = video ?: return
         if (Build.VERSION.SDK_INT >= 33) requestPermissions(arrayOf(Manifest.permission.POST_NOTIFICATIONS), 0)
-        startForegroundService(ServicioCorte.intentCortar(this, elegido, textoCortes.text.toString()))
+        startForegroundService(ServicioCorte.intentCortar(this, elegido, textoCortes.text.toString(), opciones()))
     }
 
     private fun mostrar(estado: Estado) {
@@ -192,11 +266,13 @@ class MainActivity : Activity() {
         val listo = estado as? Estado.Listo
         findViewById<View>(R.id.panelListo).visibility = if (listo != null) View.VISIBLE else View.GONE
         if (listo != null) {
-            val adelanto = "%.1f".format(listo.resultado.mayorAdelanto / SEGUNDO.toDouble())
+            val exactitud = listo.resultado.mayorAdelanto?.let {
+                "El corte que más se adelantó: ${"%.1f".format(it / SEGUNDO.toDouble())} s."
+            } ?: "Los cortes son exactos."
             findViewById<TextView>(R.id.textoListo).text =
                 "¡Listo! Tu video dura ${comoReloj(listo.resultado.duracion)}.\n" +
                     "Está en la galería, carpeta Movies/Cortes.\n" +
-                    "Tardó ${comoReloj(listo.segundos * SEGUNDO)}. El corte que más se adelantó: $adelanto s."
+                    "Tardó ${comoReloj(listo.segundos * SEGUNDO)}. $exactitud"
             val capitulos = textoDeCapitulos(listo.resultado.capitulos)
             findViewById<TextView>(R.id.capitulos).text = capitulos
             findViewById<Button>(R.id.botonCopiar).setOnClickListener {
@@ -228,5 +304,6 @@ class MainActivity : Activity() {
     private companion object {
         const val PEDIR_CORTES = 1
         const val PEDIR_VIDEO = 2
+        const val PEDIR_CANCIONES = 3
     }
 }
