@@ -6,6 +6,8 @@ videos=$1
 caso=$2
 app=com.cortesdirectos
 mkdir -p resultado
+# Si el simulador se congela, mejor fallar pronto que esperar hasta el límite.
+adb() { timeout -k 5 "${LIMITE:-120}" adb "$@"; }
 adb install -r app/build/outputs/apk/debug/app-debug.apk
 adb install -r app/build/outputs/apk/androidTest/debug/app-debug-androidTest.apk
 adb shell pm grant $app android.permission.POST_NOTIFICATIONS 2>/dev/null || true
@@ -14,7 +16,7 @@ echo "Memoria por app: $(adb shell getprop dalvik.vm.heapgrowthlimit) normal, $(
 for n in $caso $caso-2; do
   [ -f "$videos/$n.mp4" ] || continue
   # -Z: sin comprimir, que un video ya viene comprimido.
-  time adb push -Z "$videos/$n.mp4" "/data/local/tmp/$n.mp4" >/dev/null
+  adb push -Z "$videos/$n.mp4" "/data/local/tmp/$n.mp4" >/dev/null
   adb push "pruebas/$n.txt" "/data/local/tmp/$n.txt" >/dev/null
 done
 adb push "$videos/cancion1.mp3" "$videos/cancion2.m4a" /data/local/tmp/ >/dev/null
@@ -26,7 +28,18 @@ if [ $caso = carpeta ]; then
   adb push pruebas/carpeta.txt /sdcard/Music/ >/dev/null
 fi
 adb logcat -c || true
-adb shell am instrument -w -e caso "$caso" $app.test/androidx.test.runner.AndroidJUnitRunner | tee resultado/prueba.log
+probar() {
+  LIMITE=780 adb shell am instrument -w -e caso "$caso" $app.test/androidx.test.runner.AndroidJUnitRunner | tee resultado/prueba.log
+}
+probar
+if grep -q "SIMULADOR MAL ARRANCADO" resultado/prueba.log; then
+  adb reboot
+  sleep 5
+  adb wait-for-device
+  for _ in $(seq 60); do [ "$(adb shell getprop sys.boot_completed | tr -d '\r')" = 1 ] && break; sleep 2; done
+  sleep 10
+  probar
+fi
 adb logcat -d > resultado/logcat.txt || true
 for f in 1-revisar.png 2-avance.png 3-listo.png capitulos.txt; do
   if adb shell run-as $app ls "files/$f" >/dev/null 2>&1; then

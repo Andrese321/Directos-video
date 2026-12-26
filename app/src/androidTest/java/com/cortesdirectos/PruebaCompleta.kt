@@ -34,6 +34,8 @@ class PruebaCompleta {
     private val coleccion = MediaStore.Video.Media.getContentUri(MediaStore.VOLUME_EXTERNAL_PRIMARY)
 
     @Test fun cortaElVideo() {
+        // A veces el simulador arranca dando 16 MB por app en vez de 512. emulador.sh lo reinicia si ve este mensaje.
+        assertTrue("SIMULADOR MAL ARRANCADO", Runtime.getRuntime().maxMemory() > 64 shl 20)
         val cortes = File("/data/local/tmp/$caso.txt").readText()
         app.contentResolver.delete(coleccion, null, null)
         val video = meterEnLaGaleria(caso)

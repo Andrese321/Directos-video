@@ -101,7 +101,9 @@ for a, b, _, archivo in cortes:
         k = int(np.argmax(c))
         k = k - 2 * len(x) if k > len(x) else k
         texto += f"; sonido movido {k / R * 1000:.1f} ms"
-        if abs(k / R) > 0.026:
+        # El desfase no se acumula: son hasta 9,6 ms fijos más lo que falte para el siguiente paquete de
+        # sonido, que dura 23,2 ms como mucho. Total: 32,8 ms, lo que dura un cuadro de imagen.
+        if abs(k / R) > 0.033:
             fallos.append("sonido")
     print(texto)
     base += b - a
