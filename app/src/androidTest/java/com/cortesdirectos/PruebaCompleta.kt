@@ -20,6 +20,7 @@ import androidx.test.uiautomator.UiDevice
 import androidx.test.uiautomator.Until
 import java.io.File
 import java.util.regex.Pattern
+import kotlin.concurrent.thread
 import org.junit.Assert.assertEquals
 import org.junit.Assert.assertTrue
 import org.junit.Test
@@ -74,8 +75,21 @@ class PruebaCompleta {
             esperar("el botón otra vez", 10) { cortar.isEnabled }
         }
 
+        // Mientras corta, apunta cuánta memoria llega a usar la app y cuánta le da el teléfono.
+        val memoria = Runtime.getRuntime()
+        var maxima = 0L
+        val medidor = thread {
+            runCatching {
+                while (true) {
+                    maxima = maxOf(maxima, memoria.totalMemory() - memoria.freeMemory())
+                    Thread.sleep(50)
+                }
+            }
+        }
         instrumentos.runOnMainSync { cortar.performClick() }
         esperar("el resultado", 600) { Progreso.estado is Estado.Listo || Progreso.estado is Estado.Fallo }
+        medidor.interrupt()
+        println("$caso: memoria usada ${maxima shr 20} MB de ${memoria.maxMemory() shr 20} MB")
         val final = Progreso.estado
         assertTrue("$final", final is Estado.Listo)
         final as Estado.Listo

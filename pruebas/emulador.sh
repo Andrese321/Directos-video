@@ -10,9 +10,11 @@ adb install -r app/build/outputs/apk/debug/app-debug.apk
 adb install -r app/build/outputs/apk/androidTest/debug/app-debug-androidTest.apk
 adb shell pm grant $app android.permission.POST_NOTIFICATIONS 2>/dev/null || true
 df -h / | tail -1
+echo "Memoria por app: $(adb shell getprop dalvik.vm.heapgrowthlimit) normal, $(adb shell getprop dalvik.vm.heapsize) máximo"
 for n in $caso $caso-2; do
   [ -f "$videos/$n.mp4" ] || continue
-  adb push "$videos/$n.mp4" "/data/local/tmp/$n.mp4" >/dev/null
+  # -Z: sin comprimir, que un video ya viene comprimido.
+  time adb push -Z "$videos/$n.mp4" "/data/local/tmp/$n.mp4" >/dev/null
   adb push "pruebas/$n.txt" "/data/local/tmp/$n.txt" >/dev/null
 done
 adb push "$videos/cancion1.mp3" "$videos/cancion2.m4a" /data/local/tmp/ >/dev/null
