@@ -80,20 +80,20 @@ for a, b, _ in cortes:
     # Brillo: normal en medio y oscuro en la unión.
     if base:
         union = nuevo[base * 30 - 2: base * 30 + 3].mean(axis=(1, 2)).min()
-        normal = nuevo[(base + 2) * 30].mean()
+        normal = nuevo[int((base + 1.5) * 30)].mean()
         texto += f"; brillo en la unión {union:.0f} de {normal:.0f}"
         if union > normal * 0.5:
             fallos.append("transición")
     # Sonido: buscar el desfase entre el original y la mezcla.
     if con_sonido:
-        x = sonido(original, a + 1, 2)
-        y = mezcla[int((base + 1) * R): int((base + 1) * R) + len(x)]
+        x = sonido(original, a + 0.7, 1.6)
+        y = mezcla[int((base + 0.7) * R): int((base + 0.7) * R) + len(x)]
         x = x[:len(y)]
         c = np.fft.irfft(np.fft.rfft(y, 2 * len(x)) * np.conj(np.fft.rfft(x, 2 * len(x))))
         k = int(np.argmax(c))
         k = k - 2 * len(x) if k > len(x) else k
         texto += f"; sonido movido {k / R * 1000:.1f} ms"
-        if abs(k / R) > 0.045:
+        if abs(k / R) > 0.030:
             fallos.append("sonido")
     print(texto)
     base += b - a
