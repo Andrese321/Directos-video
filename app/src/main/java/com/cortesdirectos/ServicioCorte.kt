@@ -1,0 +1,170 @@
+package com.cortesdirectos
+
+import android.app.Notification
+import android.app.NotificationChannel
+import android.app.NotificationManager
+import android.app.PendingIntent
+import android.app.Service
+import android.content.ContentValues
+import android.content.Context
+import android.content.Intent
+import android.content.pm.ServiceInfo
+import android.net.Uri
+import android.os.Environment
+import android.os.IBinder
+import android.os.PowerManager
+import android.os.SystemClock
+import android.provider.MediaStore
+import android.system.ErrnoException
+import android.system.OsConstants
+import kotlin.concurrent.thread
+
+/**
+ * Hace el trabajo largo. Al ser un «servicio en primer plano» (con notificación),
+ * Android lo deja seguir aunque salgas de la app o apagues la pantalla.
+ */
+class ServicioCorte : Service() {
+
+    @Volatile private var cancelado = false
+    private var hilo: Thread? = null
+
+    override fun onBind(intent: Intent?): IBinder? = null
+
+    override fun onStartCommand(intent: Intent?, flags: Int, startId: Int): Int {
+        if (intent?.action == CANCELAR) {
+            cancelado = true
+            if (hilo == null) stopSelf()
+            return START_NOT_STICKY
+        }
+        if (hilo != null) return START_NOT_STICKY // ya hay un trabajo en marcha
+
+        val video = intent?.data
+        val texto = intent?.getStringExtra(TEXTO)
+        if (video == null || texto == null) {
+            stopSelf()
+            return START_NOT_STICKY
+        }
+
+        getSystemService(NotificationManager::class.java).createNotificationChannel(
+            NotificationChannel(CANAL, "Avance del corte", NotificationManager.IMPORTANCE_LOW)
+        )
+        val inicial = Estado.Trabajando(0, 1, leerCortes(texto).cortes.size, "Preparando", null)
+        Progreso.publicar(inicial)
+        startForeground(1, notificacion(inicial), ServiceInfo.FOREGROUND_SERVICE_TYPE_DATA_SYNC)
+
+        hilo = thread(name = "cortador") {
+            // Evita que el procesador se duerma con la pantalla apagada.
+            val despierto = getSystemService(PowerManager::class.java)
+                .newWakeLock(PowerManager.PARTIAL_WAKE_LOCK, "cortes:cortador")
+            despierto.acquire(3 * 60 * 60 * 1000L)
+            val final = try {
+                trabajar(video, texto)
+            } catch (e: Cancelado) {
+                Estado.Reposo
+            } catch (e: ErrorDeCorte) {
+                Estado.Fallo(e.message!!)
+            } catch (e: Exception) {
+                Estado.Fallo(explicar(e))
+            } finally {
+                if (despierto.isHeld) despierto.release()
+            }
+            Progreso.publicar(final)
+            stopForeground(STOP_FOREGROUND_REMOVE)
+            if (final !is Estado.Reposo) {
+                getSystemService(NotificationManager::class.java).notify(2, notificacion(final))
+            }
+            stopSelf()
+        }
+        return START_NOT_STICKY
+    }
+
+    override fun onDestroy() {
+        cancelado = true
+        super.onDestroy()
+    }
+
+    private fun trabajar(video: Uri, texto: String): Estado {
+        val archivo = leerCortes(texto)
+        val comienzo = SystemClock.elapsedRealtime()
+        val nombre = nombreDeArchivo(archivo.titulo) + ".mp4"
+        val datos = ContentValues().apply {
+            put(MediaStore.Video.Media.DISPLAY_NAME, nombre)
+            put(MediaStore.Video.Media.MIME_TYPE, "video/mp4")
+            put(MediaStore.Video.Media.RELATIVE_PATH, Environment.DIRECTORY_MOVIES + "/Cortes")
+            put(MediaStore.Video.Media.IS_PENDING, 1) // oculto hasta que esté completo
+        }
+        val coleccion = MediaStore.Video.Media.getContentUri(MediaStore.VOLUME_EXTERNAL_PRIMARY)
+        val destino = contentResolver.insert(coleccion, datos)
+            ?: throw ErrorDeCorte("No pude crear el video nuevo en la galería.")
+
+        try {
+            var ultimoAviso = 0L
+            val resultado = contentResolver.openFileDescriptor(destino, "rw")!!.use { salida ->
+                Cortador(this, video).cortar(archivo.cortes, salida.fileDescriptor, { cancelado }) { copiado, total, corte ->
+                    val ahora = SystemClock.elapsedRealtime()
+                    if (ahora - ultimoAviso >= 1000) {
+                        ultimoAviso = ahora
+                        val pasado = ahora - comienzo
+                        val restante = if (pasado > 2000 && copiado > 0) pasado * (total - copiado) / copiado / 1000 else null
+                        val estado = Estado.Trabajando(
+                            (copiado * 100 / total).toInt(), archivo.cortes.indexOf(corte) + 1,
+                            archivo.cortes.size, corte.descripcion, restante,
+                        )
+                        Progreso.publicar(estado)
+                        getSystemService(NotificationManager::class.java).notify(1, notificacion(estado))
+                    }
+                }
+            }
+            contentResolver.update(destino, ContentValues().apply { put(MediaStore.Video.Media.IS_PENDING, 0) }, null, null)
+            return Estado.Listo(destino, nombre, resultado, (SystemClock.elapsedRealtime() - comienzo) / 1000)
+        } catch (e: Exception) {
+            contentResolver.delete(destino, null, null) // no dejar un video a medias
+            throw e
+        }
+    }
+
+    private fun explicar(e: Exception): String {
+        val sinEspacio = generateSequence<Throwable>(e) { it.cause }
+            .any { it is ErrnoException && it.errno == OsConstants.ENOSPC }
+        val libre = Environment.getExternalStorageDirectory().usableSpace / 1_000_000
+        return if (sinEspacio || libre < 100) "No queda espacio en el teléfono. Libera un poco e inténtalo otra vez."
+        else "Algo falló al cortar: ${e.javaClass.simpleName} ${e.message.orEmpty()}"
+    }
+
+    private fun notificacion(estado: Estado): Notification {
+        val abrir = PendingIntent.getActivity(
+            this, 0, Intent(this, MainActivity::class.java).addFlags(Intent.FLAG_ACTIVITY_SINGLE_TOP),
+            PendingIntent.FLAG_IMMUTABLE,
+        )
+        val aviso = Notification.Builder(this, CANAL)
+            .setSmallIcon(R.drawable.ic_tijeras)
+            .setContentIntent(abrir)
+            .setOnlyAlertOnce(true)
+            .setAutoCancel(true)
+        when (estado) {
+            is Estado.Trabajando -> {
+                val cancelar = PendingIntent.getService(this, 1, intentCancelar(this), PendingIntent.FLAG_IMMUTABLE)
+                aviso.setContentTitle("Cortando el directo").setContentText(estado.texto())
+                    .setProgress(100, estado.porcentaje, false).setOngoing(true)
+                    .addAction(Notification.Action.Builder(null, "Cancelar", cancelar).build())
+            }
+            is Estado.Listo -> aviso.setContentTitle("Tu video está listo").setContentText(estado.nombre)
+            is Estado.Fallo -> aviso.setContentTitle("No se pudo cortar").setContentText(estado.mensaje)
+            Estado.Reposo -> Unit
+        }
+        return aviso.build()
+    }
+
+    companion object {
+        private const val CANAL = "avance"
+        private const val TEXTO = "texto"
+        private const val CANCELAR = "cancelar"
+
+        fun intentCortar(contexto: Context, video: Uri, texto: String): Intent =
+            Intent(contexto, ServicioCorte::class.java).setData(video).putExtra(TEXTO, texto)
+                .addFlags(Intent.FLAG_GRANT_READ_URI_PERMISSION)
+
+        fun intentCancelar(contexto: Context): Intent =
+            Intent(contexto, ServicioCorte::class.java).setAction(CANCELAR)
+    }
+}

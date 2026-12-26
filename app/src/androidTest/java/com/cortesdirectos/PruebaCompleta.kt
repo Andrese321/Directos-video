@@ -1,0 +1,93 @@
+package com.cortesdirectos
+
+import android.app.Activity
+import android.content.ContentValues
+import android.content.Intent
+import android.graphics.Bitmap
+import android.net.Uri
+import android.provider.MediaStore
+import android.view.View
+import android.widget.Button
+import android.widget.EditText
+import android.widget.ScrollView
+import androidx.test.platform.app.InstrumentationRegistry
+import java.io.File
+import org.junit.Assert.assertEquals
+import org.junit.Assert.assertTrue
+import org.junit.Test
+
+/** Usa la app como una persona: pega los cortes, elige el video y pulsa «Cortar». */
+class PruebaCompleta {
+    private val instrumentos = InstrumentationRegistry.getInstrumentation()
+    private val app = instrumentos.targetContext
+    private val caso = InstrumentationRegistry.getArguments().getString("caso")!!
+    private val coleccion = MediaStore.Video.Media.getContentUri(MediaStore.VOLUME_EXTERNAL_PRIMARY)
+
+    @Test fun cortaElVideo() {
+        val cortes = File("/data/local/tmp/$caso.txt").readText()
+        val video = meterEnLaGaleria(File("/data/local/tmp/$caso.mp4"))
+        val pantalla = instrumentos.startActivitySync(
+            Intent(app, MainActivity::class.java).addFlags(Intent.FLAG_ACTIVITY_NEW_TASK)
+        ) as MainActivity
+        val cortar = pantalla.findViewById<Button>(R.id.botonCortar)
+
+        instrumentos.runOnMainSync {
+            pantalla.findViewById<EditText>(R.id.textoCortes).setText(cortes)
+            pantalla.usarVideo(video)
+        }
+        esperar("el botón Cortar", 20) { cortar.isEnabled }
+        foto(pantalla, "1-revisar", R.id.textoCortes)
+
+        if (caso == "largo") {
+            instrumentos.runOnMainSync { cortar.performClick() }
+            esperar("que avance", 60) { (Progreso.estado as? Estado.Trabajando)?.let { it.porcentaje > 0 } ?: false }
+            foto(pantalla, "2-avance", R.id.panelAvance)
+            instrumentos.runOnMainSync { pantalla.findViewById<Button>(R.id.botonCancelar).performClick() }
+            esperar("que se cancele", 20) { Progreso.estado == Estado.Reposo }
+            assertEquals("Al cancelar no debe quedar un video a medias", 1, videosEnLaGaleria())
+            Thread.sleep(1500) // que el servicio termine de cerrarse
+            esperar("el botón otra vez", 10) { cortar.isEnabled }
+        }
+
+        instrumentos.runOnMainSync { cortar.performClick() }
+        esperar("el resultado", 600) { Progreso.estado is Estado.Listo || Progreso.estado is Estado.Fallo }
+        val final = Progreso.estado
+        assertTrue("$final", final is Estado.Listo)
+        final as Estado.Listo
+        instrumentos.waitForIdleSync()
+        foto(pantalla, "3-listo", R.id.panelListo)
+        File(app.filesDir, "capitulos.txt").writeText(
+            final.resultado.capitulos.joinToString("\n") { "${it.inicio} ${it.nombre}" }
+        )
+        println("$caso: ${final.segundos} s, adelanto ${final.resultado.mayorAdelanto}")
+        assertEquals(2, videosEnLaGaleria())
+    }
+
+    private fun meterEnLaGaleria(archivo: File): Uri {
+        app.contentResolver.delete(coleccion, null, null)
+        val uri = app.contentResolver.insert(coleccion, ContentValues().apply {
+            put(MediaStore.Video.Media.DISPLAY_NAME, "directo-$caso.mp4")
+            put(MediaStore.Video.Media.MIME_TYPE, "video/mp4")
+        })!!
+        app.contentResolver.openOutputStream(uri)!!.use { salida -> archivo.inputStream().use { it.copyTo(salida, 1 shl 20) } }
+        return uri
+    }
+
+    private fun videosEnLaGaleria(): Int =
+        app.contentResolver.query(coleccion, arrayOf(MediaStore.Video.Media._ID), null, null, null)!!.use { it.count }
+
+    private fun esperar(que: String, segundos: Int, listo: () -> Boolean) {
+        repeat(segundos * 10) { if (listo()) return else Thread.sleep(100) }
+        throw AssertionError("Se acabó el tiempo esperando $que. Estado: ${Progreso.estado}")
+    }
+
+    private fun foto(pantalla: Activity, nombre: String, id: Int) {
+        instrumentos.runOnMainSync {
+            val panel = pantalla.findViewById<View>(id)
+            pantalla.findViewById<ScrollView>(R.id.deslizador).scrollTo(0, if (id == R.id.textoCortes) 0 else panel.top)
+        }
+        Thread.sleep(700)
+        val imagen = instrumentos.uiAutomation.takeScreenshot() ?: return
+        File(app.filesDir, "$nombre.png").outputStream().use { imagen.compress(Bitmap.CompressFormat.PNG, 100, it) }
+    }
+}

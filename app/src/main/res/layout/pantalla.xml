@@ -1,0 +1,55 @@
+<ScrollView xmlns:android="http://schemas.android.com/apk/res/android"
+    android:id="@+id/deslizador"
+    android:layout_width="match_parent"
+    android:layout_height="match_parent">
+
+    <LinearLayout
+        android:layout_width="match_parent"
+        android:layout_height="wrap_content"
+        android:orientation="vertical"
+        android:paddingHorizontal="20dp"
+        android:paddingBottom="32dp">
+
+        <TextView style="@style/Paso" android:text="1. Los cortes" />
+        <EditText
+            android:id="@+id/textoCortes"
+            android:layout_width="match_parent"
+            android:layout_height="wrap_content"
+            android:gravity="top"
+            android:hint="Pega aquí el archivo de cortes"
+            android:importantForAutofill="no"
+            android:inputType="textMultiLine|textNoSuggestions"
+            android:maxLines="6"
+            android:minLines="4"
+            android:textSize="14sp" />
+        <Button android:id="@+id/botonAbrirCortes" style="@style/Boton" android:text="Abrir un archivo de cortes" />
+
+        <TextView style="@style/Paso" android:text="2. El directo" />
+        <TextView android:id="@+id/nombreVideo" style="@style/Texto" android:text="Todavía no elegiste el video." />
+        <Button android:id="@+id/botonElegirVideo" style="@style/Boton" android:text="Elegir el video" />
+
+        <TextView style="@style/Paso" android:text="3. Revisa y corta" />
+        <TextView android:id="@+id/resumen" style="@style/Texto" />
+        <TextView android:id="@+id/textoFallo" style="@style/Texto" android:layout_marginTop="12dp"
+            android:textColor="#D32F2F" android:textStyle="bold" android:visibility="gone" />
+        <Button android:id="@+id/botonCortar" style="@style/Boton" android:layout_marginTop="12dp" android:text="Cortar" />
+
+        <LinearLayout android:id="@+id/panelAvance" android:layout_width="match_parent"
+            android:layout_height="wrap_content" android:layout_marginTop="16dp"
+            android:orientation="vertical" android:visibility="gone">
+            <ProgressBar android:id="@+id/barra" style="@android:style/Widget.DeviceDefault.ProgressBar.Horizontal"
+                android:layout_width="match_parent" android:layout_height="wrap_content" android:max="100" />
+            <TextView android:id="@+id/textoAvance" style="@style/Texto" />
+            <Button android:id="@+id/botonCancelar" style="@style/Boton" android:text="Cancelar" />
+        </LinearLayout>
+
+        <LinearLayout android:id="@+id/panelListo" android:layout_width="match_parent"
+            android:layout_height="wrap_content" android:orientation="vertical" android:visibility="gone">
+            <TextView android:id="@+id/textoListo" style="@style/Texto" android:layout_marginTop="16dp" />
+            <Button android:id="@+id/botonVer" style="@style/Boton" android:text="Ver el video" />
+            <TextView style="@style/Paso" android:text="Capítulos para YouTube" />
+            <TextView android:id="@+id/capitulos" style="@style/Texto" android:textIsSelectable="true" />
+            <Button android:id="@+id/botonCopiar" style="@style/Boton" android:text="Copiar los capítulos" />
+        </LinearLayout>
+    </LinearLayout>
+</ScrollView>
