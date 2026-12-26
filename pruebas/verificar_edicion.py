@@ -75,7 +75,9 @@ for a, b, _ in cortes:
         movidos.append(int(np.argmin(d)) - 8)
         parecido.append(min(d))
     texto = f"parte {a}-{b}: imagen movida de {min(movidos)} a {max(movidos)} cuadros, diferencia {np.mean(parecido):.1f}"
-    if max(map(abs, movidos)) > 1 or np.mean(parecido) > 8:
+    # Los compresores de video de los Android simulados cambian un poco el tono de los colores
+    # muy vivos (cada versión hacia un lado). Aquí solo se detecta una imagen equivocada o rota.
+    if max(map(abs, movidos)) > 1 or np.mean(parecido) > 14:
         fallos.append("imagen")
     # Brillo: normal en medio y oscuro en la unión.
     if base:
@@ -93,7 +95,7 @@ for a, b, _ in cortes:
         k = int(np.argmax(c))
         k = k - 2 * len(x) if k > len(x) else k
         texto += f"; sonido movido {k / R * 1000:.1f} ms"
-        if abs(k / R) > 0.030:
+        if abs(k / R) > 0.026:
             fallos.append("sonido")
     print(texto)
     base += b - a

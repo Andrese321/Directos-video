@@ -172,8 +172,12 @@ class Editor(private val contexto: Context, private val video: Uri) {
     }.getOrNull()
 }
 
-/** El compresor de sonido de Android (AAC) mete este silencio al principio, en valores por canal. */
-private const val SILENCIO_DEL_COMPRESOR = 2048
+/**
+ * El compresor de sonido de Android (AAC) mete 2048 valores de silencio al principio.
+ * Se quita además un paquete (1024): el sonido de cada parte empieza en el paquete más cercano,
+ * y así el error queda repartido alrededor de cero, en 23 ms como mucho.
+ */
+private const val SILENCIO_DEL_COMPRESOR = 2048 + 1024
 
 /**
  * Cambia el volumen a lo largo del tiempo y deja el sonido con la duración exacta.

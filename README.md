@@ -10,11 +10,17 @@ un solo MP4 con las partes en orden. Todo pasa en el teléfono: la app no usa in
 ## Usar
 1. Pega los cortes o abre el archivo.
 2. Elige el directo que descargaste.
-3. Revisa la lista y pulsa **Cortar**. Puedes apagar la pantalla.
-4. El video queda en `Movies/Cortes`. Copia los capítulos corregidos para YouTube.
+3. Si quieres, añade canciones de fondo y ajusta su volumen. Suenan en orden; si no alcanzan, se repiten.
+4. Revisa la lista y pulsa **Cortar**. Puedes apagar la pantalla.
+5. El video queda en `Movies/Cortes`. Copia los capítulos para YouTube.
 
-Cada parte puede empezar un poco antes de lo que pediste. Es porque el video no se vuelve
-a comprimir y solo se puede empezar en una imagen completa («cuadro clave»).
+Hay dos modos, y la app elige según lo que pongas:
+
+| | Con transiciones o música | Sin nada (rápido) |
+|---|---|---|
+| Cómo trabaja | Crea el video de nuevo | Copia los trozos tal cual |
+| Cortes | Exactos | Pueden empezar unos segundos antes |
+| Tiempo | Más largo | Muy corto |
 
 ## El código, en `app/src/main/java/com/cortesdirectos`
 
@@ -22,7 +28,9 @@ a comprimir y solo se puede empezar en una imagen completa («cuadro clave»).
 |---|---|
 | `Cortes.kt` | Lee el texto de los cortes. Es el mejor para empezar a aprender. |
 | `Plan.kt` | Decide qué trozos copiar y calcula los capítulos. |
-| `Cortador.kt` | Copia los trozos al video nuevo. |
+| `Edicion.kt` | Calcula los fundidos y reparte las canciones. |
+| `Cortador.kt` | Modo rápido: copia los trozos al video nuevo. |
+| `Editor.kt` | Crea el video con transiciones y música, usando Media3. |
 | `Progreso.kt` | Guarda en qué va el trabajo. |
 | `ServicioCorte.kt` | Trabaja en segundo plano y muestra la notificación. |
 | `MainActivity.kt` | La pantalla. Su diseño está en `res/layout/pantalla.xml`. |
