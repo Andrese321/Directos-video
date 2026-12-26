@@ -4,12 +4,15 @@
     <style name="Tema" parent="@android:style/Theme.DeviceDefault.DayNight">
         <item name="android:colorAccent">@color/acento</item>
         <item name="android:colorPrimary">@color/acento</item>
+        <item name="android:statusBarColor">@color/acento</item>
+        <item name="android:windowLightStatusBar">false</item>
     </style>
     <style name="Paso">
         <item name="android:layout_width">match_parent</item>
         <item name="android:layout_height">wrap_content</item>
         <item name="android:textSize">18sp</item>
         <item name="android:textStyle">bold</item>
+        <item name="android:textColor">?android:attr/textColorPrimary</item>
         <item name="android:layout_marginTop">24dp</item>
         <item name="android:layout_marginBottom">8dp</item>
     </style>
@@ -17,6 +20,7 @@
         <item name="android:layout_width">match_parent</item>
         <item name="android:layout_height">wrap_content</item>
         <item name="android:textSize">15sp</item>
+        <item name="android:textColor">?android:attr/textColorPrimary</item>
         <item name="android:lineSpacingMultiplier">1.15</item>
     </style>
     <style name="Boton">

@@ -16,6 +16,7 @@ import android.view.View
 import android.widget.Button
 import android.widget.EditText
 import android.widget.ProgressBar
+import android.widget.ScrollView
 import android.widget.TextView
 import android.widget.Toast
 import kotlin.concurrent.thread
@@ -30,6 +31,7 @@ class MainActivity : Activity() {
 
     private var video: Uri? = null
     private var duracionVideo: Long? = null
+    private var estabaTrabajando = false
 
     override fun onCreate(guardado: Bundle?) {
         super.onCreate(guardado)
@@ -212,6 +214,13 @@ class MainActivity : Activity() {
         fallo.visibility = if (estado is Estado.Fallo) View.VISIBLE else View.GONE
         if (estado is Estado.Fallo) fallo.text = estado.mensaje
         revisar()
+
+        if (estabaTrabajando && listo != null) {
+            // Al terminar, bajar sola hasta el resultado.
+            val deslizador = findViewById<ScrollView>(R.id.deslizador)
+            deslizador.post { deslizador.smoothScrollTo(0, findViewById<View>(R.id.panelListo).top) }
+        }
+        estabaTrabajando = trabajando != null
     }
 
     private fun avisar(texto: String) = Toast.makeText(this, texto, Toast.LENGTH_LONG).show()

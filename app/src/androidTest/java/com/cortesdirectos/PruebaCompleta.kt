@@ -26,9 +26,7 @@ class PruebaCompleta {
     @Test fun cortaElVideo() {
         val cortes = File("/data/local/tmp/$caso.txt").readText()
         app.contentResolver.delete(coleccion, null, null)
-        val archivo = File("/data/local/tmp/$caso.mp4")
-        // El de seis horas se lee donde está, para no ocupar el doble. Los otros, desde la galería.
-        val video = if (caso == "seis") Uri.fromFile(archivo) else meterEnLaGaleria(archivo)
+        val video = meterEnLaGaleria(File("/data/local/tmp/$caso.mp4"))
         val antes = videosEnLaGaleria()
         val pantalla = instrumentos.startActivitySync(
             Intent(app, MainActivity::class.java).addFlags(Intent.FLAG_ACTIVITY_NEW_TASK)

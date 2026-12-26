@@ -32,7 +32,8 @@
         <TextView android:id="@+id/resumen" style="@style/Texto" />
         <TextView android:id="@+id/textoFallo" style="@style/Texto" android:layout_marginTop="12dp"
             android:textColor="#D32F2F" android:textStyle="bold" android:visibility="gone" />
-        <Button android:id="@+id/botonCortar" style="@style/Boton" android:layout_marginTop="12dp" android:text="Cortar" />
+        <Button android:id="@+id/botonCortar" style="@style/Boton" android:layout_marginTop="12dp"
+            android:backgroundTint="@color/fondo_cortar" android:text="Cortar" android:textColor="#FFFFFF" />
 
         <LinearLayout android:id="@+id/panelAvance" android:layout_width="match_parent"
             android:layout_height="wrap_content" android:layout_marginTop="16dp"

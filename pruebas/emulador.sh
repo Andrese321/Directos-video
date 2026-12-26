@@ -9,16 +9,22 @@ mkdir -p resultado
 adb install -r app/build/outputs/apk/debug/app-debug.apk
 adb install -r app/build/outputs/apk/androidTest/debug/app-debug-androidTest.apk
 adb shell pm grant $app android.permission.POST_NOTIFICATIONS 2>/dev/null || true
+df -h / | tail -1
 adb push "$videos/$caso.mp4" "/data/local/tmp/$caso.mp4" >/dev/null
 adb push "pruebas/$caso.txt" "/data/local/tmp/$caso.txt" >/dev/null
 adb logcat -c || true
 adb shell am instrument -w -e caso "$caso" $app.test/androidx.test.runner.AndroidJUnitRunner | tee resultado/prueba.log
 adb logcat -d > resultado/logcat.txt || true
 for f in 1-revisar.png 2-avance.png 3-listo.png capitulos.txt; do
-  adb exec-out run-as $app cat "files/$f" > "resultado/$f" || true
+  if adb shell run-as $app ls "files/$f" >/dev/null 2>&1; then
+    adb exec-out run-as $app cat "files/$f" > "resultado/$f"
+  fi
 done
 grep "System.out: $caso:" resultado/logcat.txt || true
-grep -q "^OK (" resultado/prueba.log
+if ! grep -q "^OK (" resultado/prueba.log; then
+  grep -E "cortesdirectos|MediaMetadata|MediaExtractor|MPEG4|avc: +denied" resultado/logcat.txt | tail -40
+  exit 1
+fi
 nombre=$(adb shell ls /sdcard/Movies/Cortes | tr -d '\r')
 adb pull "/sdcard/Movies/Cortes/$nombre" "$videos/cortado.mp4" >/dev/null
 echo "Resultado: $nombre"
