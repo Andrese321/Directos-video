@@ -23,6 +23,12 @@ class EdicionTest {
         assertTrue((0..8).all { brillo(escenas, it * SEGUNDO) == 1f })
     }
 
+    @Test fun escogeLasCancionesJustas() {
+        val duracion = { c: String -> mapOf("a" to 10L, "b" to 7L, "c" to 20L)[c] }
+        assertEquals(listOf("a" to 10L, "b" to 7L), escogerCanciones(listOf("a", "rota", "b", "c"), 15, duracion))
+        assertEquals(3, escogerCanciones(listOf("a", "b", "c"), 100, duracion).size) // no alcanzan: todas, sin repetir
+    }
+
     @Test fun lasCancionesCubrenTodoElVideo() {
         val turnos = repartirMusica(listOf(10L, 7L), 30)
         assertEquals(listOf(Turno(0, 10), Turno(1, 7), Turno(0, 10), Turno(1, 3)), turnos)

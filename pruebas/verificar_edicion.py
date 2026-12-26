@@ -100,18 +100,21 @@ for a, b, _ in cortes:
     print(texto)
     base += b - a
 
-# Música: 440 Hz durante 9 s, 660 Hz durante 6 s y vuelta a empezar.
+# Música: 440 Hz durante 9 s, 660 Hz durante 6 s y vuelta a empezar. Al azar puede ir al revés.
+empieza_440 = tono(mezcla[:R], 440) > tono(mezcla[:R], 660)
+es_440 = lambda t: t % 15 < 9 if empieza_440 else t % 15 >= 6
+assert empieza_440 or "carpeta" in cortes_txt, "la primera canción no es la que toca"
 for t in range(total):
     x = mezcla[t * R + R // 4: t * R + 3 * R // 4]
     la, mi = tono(x, 440), tono(x, 660)
-    primera = t % 15 < 9
+    primera = es_440(t)
     fuerte, otra = (la, mi) if primera else (mi, la)
     ultimo = t >= total - 3
     ok = fuerte > 3 * otra and (0.04 < fuerte < 0.2 or ultimo)
     print(f"  segundo {t}: 440 Hz {la:.3f}, 660 Hz {mi:.3f}{'' if ok or ultimo else '  <-- MAL'}")
     if not ok and not ultimo:
         fallos.append("música")
-if tono(mezcla[int((total - 0.4) * R): int(total * R)], 440 if (total - 1) % 15 < 9 else 660) > 0.03:
+if tono(mezcla[int((total - 0.4) * R): int(total * R)], 440 if es_440(total - 1) else 660) > 0.03:
     fallos.append("la música no se apaga al final")
 
 assert not fallos, sorted(set(fallos))

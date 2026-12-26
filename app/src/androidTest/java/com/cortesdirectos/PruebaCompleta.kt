@@ -13,7 +13,11 @@ import android.widget.ScrollView
 import android.widget.Switch
 import android.widget.TextView
 import androidx.test.platform.app.InstrumentationRegistry
+import androidx.test.uiautomator.By
+import androidx.test.uiautomator.UiDevice
+import androidx.test.uiautomator.Until
 import java.io.File
+import java.util.regex.Pattern
 import org.junit.Assert.assertEquals
 import org.junit.Assert.assertTrue
 import org.junit.Test
@@ -23,7 +27,7 @@ class PruebaCompleta {
     private val instrumentos = InstrumentationRegistry.getInstrumentation()
     private val app = instrumentos.targetContext
     private val caso = InstrumentationRegistry.getArguments().getString("caso")!!
-    private val edita = "edit" in caso || caso == "mudo"
+    private val edita = "edit" in caso || caso == "mudo" || caso == "carpeta"
     private val coleccion = MediaStore.Video.Media.getContentUri(MediaStore.VOLUME_EXTERNAL_PRIMARY)
 
     @Test fun cortaElVideo() {
@@ -40,9 +44,10 @@ class PruebaCompleta {
             pantalla.findViewById<EditText>(R.id.textoCortes).setText(cortes)
             pantalla.usarVideo(video)
             pantalla.findViewById<Switch>(R.id.transiciones).isChecked = edita
-            if (edita) pantalla.agregarCanciones(listOf("cancion1.mp3", "cancion2.m4a").map(::meterCancion))
+            if (edita && caso != "carpeta") pantalla.agregarCanciones(listOf("cancion1.mp3", "cancion2.m4a").map(::meterCancion))
         }
         esperar("el botón Cortar", 20) { cortar.isEnabled }
+        if (caso == "carpeta") elegirCarpeta(pantalla)
         if (edita) esperar("las canciones", 20) { "cancion2" in pantalla.findViewById<TextView>(R.id.listaCanciones).text }
         foto(pantalla, "1-revisar", if (edita) R.id.botonElegirVideo else R.id.textoCortes)
 
@@ -92,6 +97,20 @@ class PruebaCompleta {
             File("/data/local/tmp/$nombre").inputStream().use { it.copyTo(salida) }
         }
         return uri
+    }
+
+    /** Toca los botones del selector de carpetas de Android, como haría una persona. */
+    private fun elegirCarpeta(pantalla: MainActivity) {
+        val telefono = UiDevice.getInstance(instrumentos)
+        instrumentos.runOnMainSync { pantalla.findViewById<Button>(R.id.botonAlAzar).performClick() }
+        for (texto in listOf("(?i)(use this folder|allow access to .*)", "(?i)allow")) {
+            val boton = telefono.wait(Until.findObject(By.text(Pattern.compile(texto)).clickable(true)), 15_000)
+            if (boton == null) {
+                telefono.takeScreenshot(File(app.filesDir, "2-avance.png"))
+                throw AssertionError("No apareció el botón «$texto»")
+            }
+            boton.click()
+        }
     }
 
     private fun videosEnLaGaleria(): Int =

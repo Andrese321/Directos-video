@@ -48,6 +48,23 @@ fun brillo(escenas: List<Escena>, momento: Long): Float {
     return nivel(momento - escena.inicio, escena.duracion, escena.entrada, escena.salida)
 }
 
+/**
+ * Toma canciones de una lista ya barajada hasta cubrir [total]. No repite ninguna:
+ * si no alcanzan, las devuelve todas y repartirMusica se encarga de volver a empezar.
+ * [duracionDe] devuelve null si una canción no se puede leer, y entonces se salta.
+ */
+fun <T> escogerCanciones(barajadas: List<T>, total: Long, duracionDe: (T) -> Long?): List<Pair<T, Long>> {
+    val escogidas = mutableListOf<Pair<T, Long>>()
+    var cubierto = 0L
+    for (cancion in barajadas) {
+        if (cubierto >= total) break
+        val duracion = duracionDe(cancion)?.takeIf { it > 0 } ?: continue
+        escogidas += cancion to duracion
+        cubierto += duracion
+    }
+    return escogidas
+}
+
 /** Un turno de la música: qué canción suena y cuánto tiempo. */
 data class Turno(val cancion: Int, val duracion: Long)
 

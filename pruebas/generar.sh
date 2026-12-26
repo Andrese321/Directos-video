@@ -1,11 +1,11 @@
 #!/bin/bash
 # Crea un video inventado, parecido a los de YouTube: H.264 con cuadros B y AAC.
-# Uso: generar.sh carpeta corto|largo|seis|editar|mudo|editarseis
+# Uso: generar.sh carpeta corto|largo|seis|editar|mudo|editarseis|carpeta
 set -eu
 cd "$1"
 caso=$2
 case $caso in
-  corto|editar|mudo) trozo=60; total=60; tamano=640x360; calidad=600k ;;
+  corto|editar|mudo|carpeta) trozo=60; total=60; tamano=640x360; calidad=600k ;;
   largo) trozo=97; total=7620; tamano=1280x720; calidad=1500k ;;  # 2 h 7 min
   seis|editarseis) trozo=97; total=22200; tamano=1280x720; calidad=1500k ;; # 6 h 10 min, más de 4 GB
 esac

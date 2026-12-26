@@ -1,6 +1,6 @@
 #!/bin/bash
 # Instala la app en el Android simulado, corta un video y revisa el resultado.
-# Uso: emulador.sh carpeta-de-videos corto|largo|seis|editar|mudo|editarseis
+# Uso: emulador.sh carpeta-de-videos corto|largo|seis|editar|mudo|editarseis|carpeta
 set -eu
 videos=$1
 caso=$2
@@ -13,6 +13,13 @@ df -h / | tail -1
 adb push "$videos/$caso.mp4" "/data/local/tmp/$caso.mp4" >/dev/null
 adb push "pruebas/$caso.txt" "/data/local/tmp/$caso.txt" >/dev/null
 adb push "$videos/cancion1.mp3" "$videos/cancion2.m4a" /data/local/tmp/ >/dev/null
+if [ $caso = carpeta ]; then
+  # Una canción en la carpeta y otra en una carpeta de dentro, más un archivo que no es música.
+  adb shell mkdir -p /sdcard/Music/Tranquilas
+  adb push "$videos/cancion1.mp3" /sdcard/Music/ >/dev/null
+  adb push "$videos/cancion2.m4a" /sdcard/Music/Tranquilas/ >/dev/null
+  adb push pruebas/carpeta.txt /sdcard/Music/ >/dev/null
+fi
 adb logcat -c || true
 adb shell am instrument -w -e caso "$caso" $app.test/androidx.test.runner.AndroidJUnitRunner | tee resultado/prueba.log
 adb logcat -d > resultado/logcat.txt || true
@@ -30,7 +37,7 @@ nombre=$(adb shell ls /sdcard/Movies/Cortes | tr -d '\r')
 adb pull "/sdcard/Movies/Cortes/$nombre" "$videos/cortado.mp4" >/dev/null
 echo "Resultado: $nombre"
 revisor=verificar.py
-case $caso in *edit*|mudo)
+case $caso in *edit*|mudo|carpeta)
   revisor=verificar_edicion.py
   # Imagen para comparar a la vista: arriba el original, abajo el resultado.
   desde=$(grep -m1 -oE '^[0-9]+:[0-9]+:[0-9]+' "pruebas/$caso.txt")

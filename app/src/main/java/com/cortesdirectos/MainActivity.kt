@@ -9,6 +9,7 @@ import android.media.MediaMetadataRetriever
 import android.net.Uri
 import android.os.Build
 import android.os.Bundle
+import android.provider.DocumentsContract
 import android.provider.OpenableColumns
 import android.text.Editable
 import android.text.TextWatcher
@@ -56,6 +57,10 @@ class MainActivity : Activity() {
         findViewById<Button>(R.id.botonAbrirCortes).setOnClickListener { elegir("*/*", PEDIR_CORTES) }
         findViewById<Button>(R.id.botonElegirVideo).setOnClickListener { elegir("video/*", PEDIR_VIDEO) }
         findViewById<Button>(R.id.botonAgregarCanciones).setOnClickListener { elegir("audio/*", PEDIR_CANCIONES) }
+        findViewById<Button>(R.id.botonAlAzar).setOnClickListener {
+            if (carpetaGuardada() == null) elegirCarpeta() else ponerCancionesAlAzar()
+        }
+        findViewById<Button>(R.id.botonCambiarCarpeta).setOnClickListener { elegirCarpeta() }
         findViewById<Button>(R.id.botonQuitarCanciones).setOnClickListener {
             canciones.clear()
             revisar()
@@ -107,6 +112,14 @@ class MainActivity : Activity() {
     override fun onActivityResult(codigo: Int, respuesta: Int, datos: Intent?) {
         super.onActivityResult(codigo, respuesta, datos)
         if (respuesta != RESULT_OK || datos == null) return
+        if (codigo == PEDIR_CARPETA) {
+            val carpeta = datos.data ?: return
+            // Se guarda el permiso y la carpeta: solo hay que elegirla una vez.
+            contentResolver.takePersistableUriPermission(carpeta, Intent.FLAG_GRANT_READ_URI_PERMISSION)
+            getPreferences(MODE_PRIVATE).edit().putString("carpeta", carpeta.toString()).apply()
+            ponerCancionesAlAzar()
+            return
+        }
         if (codigo == PEDIR_CANCIONES) {
             // Si eliges varias llegan en clipData; si eliges una, en data.
             val elegidas = datos.clipData?.let { lista -> List(lista.itemCount) { lista.getItemAt(it).uri } } ?: listOfNotNull(datos.data)
@@ -178,6 +191,71 @@ class MainActivity : Activity() {
         }
     }
 
+    /** La carpeta de música elegida, si todavía hay permiso para leerla. */
+    private fun carpetaGuardada(): Uri? {
+        val carpeta = getPreferences(MODE_PRIVATE).getString("carpeta", null)?.let(Uri::parse) ?: return null
+        return carpeta.takeIf { contentResolver.persistedUriPermissions.any { permiso -> permiso.uri == carpeta && permiso.isReadPermission } }
+    }
+
+    private fun elegirCarpeta() {
+        val musica = DocumentsContract.buildDocumentUri("com.android.externalstorage.documents", "primary:Music")
+        startActivityForResult(
+            Intent(Intent.ACTION_OPEN_DOCUMENT_TREE).putExtra(DocumentsContract.EXTRA_INITIAL_URI, musica), PEDIR_CARPETA
+        )
+    }
+
+    /** Cambia la lista por canciones al azar de la carpeta, las justas para cubrir el video. */
+    private fun ponerCancionesAlAzar() {
+        val carpeta = carpetaGuardada() ?: return
+        val total = leerCortes(textoCortes.text.toString()).duracion
+        if (total == 0L) {
+            avisar("Pega primero los cortes, para saber cuánta música hace falta.")
+            return
+        }
+        val boton = findViewById<Button>(R.id.botonAlAzar)
+        boton.isEnabled = false
+        thread {
+            val todas = runCatching { cancionesDe(carpeta) }.getOrDefault(emptyList())
+            val escogidas = escogerCanciones(todas.shuffled(), total) { duracionDe(it.first) }
+                .map { (cancion, duracion) -> Cancion(cancion.first, cancion.second, duracion) }
+            runOnUiThread {
+                boton.isEnabled = true
+                if (escogidas.isEmpty()) {
+                    avisar("No encontré canciones en esa carpeta.")
+                } else {
+                    canciones.clear()
+                    canciones += escogidas
+                }
+                revisar()
+            }
+        }
+    }
+
+    /** Todas las canciones de una carpeta y de las que tenga dentro: dirección y nombre. */
+    private fun cancionesDe(carpeta: Uri): List<Pair<Uri, String>> {
+        val encontradas = mutableListOf<Pair<Uri, String>>()
+        val pendientes = ArrayDeque(listOf(DocumentsContract.getTreeDocumentId(carpeta)))
+        val columnas = arrayOf(
+            DocumentsContract.Document.COLUMN_DOCUMENT_ID,
+            DocumentsContract.Document.COLUMN_DISPLAY_NAME,
+            DocumentsContract.Document.COLUMN_MIME_TYPE,
+        )
+        while (pendientes.isNotEmpty()) {
+            val hijos = DocumentsContract.buildChildDocumentsUriUsingTree(carpeta, pendientes.removeFirst())
+            contentResolver.query(hijos, columnas, null, null, null)?.use { fila ->
+                while (fila.moveToNext()) {
+                    val id = fila.getString(0)
+                    val tipo = fila.getString(2).orEmpty()
+                    if (tipo == DocumentsContract.Document.MIME_TYPE_DIR) pendientes += id
+                    else if (tipo.startsWith("audio/")) {
+                        encontradas += DocumentsContract.buildDocumentUriUsingTree(carpeta, id) to fila.getString(1).orEmpty()
+                    }
+                }
+            }
+        }
+        return encontradas
+    }
+
     private fun nombreDe(uri: Uri): String = runCatching {
         contentResolver.query(uri, arrayOf(OpenableColumns.DISPLAY_NAME), null, null, null)?.use {
             if (it.moveToFirst()) it.getString(0) else null
@@ -198,7 +276,7 @@ class MainActivity : Activity() {
 
     /** Dice qué canciones hay y si alcanzan para todo el video. */
     private fun textoDeMusica(duracionFinal: Long): String {
-        if (canciones.isEmpty()) return "Sin música. Puedes añadir una o varias canciones; suenan en este orden."
+        if (canciones.isEmpty()) return "Sin música. La app puede elegir canciones al azar de una carpeta, o puedes añadirlas tú una a una."
         val lista = canciones.mapIndexed { i, c -> "${i + 1}. ${c.nombre} (${comoReloj(c.duracion)})" }.joinToString("\n")
         val total = canciones.sumOf { it.duracion }
         val alcanza = when {
@@ -226,6 +304,13 @@ class MainActivity : Activity() {
             else -> listaDePartes(archivo)
         }
         val hayMusica = canciones.isNotEmpty()
+        val hayCarpeta = carpetaGuardada() != null
+        findViewById<Button>(R.id.botonAlAzar).text = when {
+            !hayCarpeta -> "Elegir mi carpeta de música"
+            hayMusica -> "Cambiar por otras al azar de mi carpeta"
+            else -> "Poner canciones al azar de mi carpeta"
+        }
+        findViewById<View>(R.id.botonCambiarCarpeta).visibility = if (hayCarpeta) View.VISIBLE else View.GONE
         findViewById<TextView>(R.id.listaCanciones).text = textoDeMusica(archivo.duracion)
         findViewById<View>(R.id.panelVolumen).visibility = if (hayMusica) View.VISIBLE else View.GONE
         findViewById<TextView>(R.id.textoVolumen).text = "Volumen de la música: ${volumen.progress} %"
@@ -305,5 +390,6 @@ class MainActivity : Activity() {
         const val PEDIR_CORTES = 1
         const val PEDIR_VIDEO = 2
         const val PEDIR_CANCIONES = 3
+        const val PEDIR_CARPETA = 4
     }
 }

@@ -40,7 +40,9 @@
                 android:max="100" android:progress="20" />
             <Button android:id="@+id/botonQuitarCanciones" style="@style/Boton" android:text="Quitar las canciones" />
         </LinearLayout>
-        <Button android:id="@+id/botonAgregarCanciones" style="@style/Boton" android:text="Añadir canciones" />
+        <Button android:id="@+id/botonAlAzar" style="@style/Boton" android:layout_marginTop="12dp" android:text="Elegir mi carpeta de música" />
+        <Button android:id="@+id/botonAgregarCanciones" style="@style/Boton" android:text="Añadir canciones una a una" />
+        <Button android:id="@+id/botonCambiarCarpeta" style="@style/Boton" android:text="Usar otra carpeta" android:visibility="gone" />
 
         <TextView style="@style/Paso" android:text="4. Revisa y corta" />
         <TextView android:id="@+id/resumen" style="@style/Texto" />
