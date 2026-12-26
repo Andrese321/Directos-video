@@ -77,7 +77,10 @@ for (a, b), v, s in zip(esperados, video, audio):
     mueve_v = [n - o for n, o in v]
     mueve_s = [n - o for n, o in s]
     assert max(mueve_v) - min(mueve_v) < 0.003, "la imagen va a saltos"
-    desfases += [x - mueve_v[0] for x in mueve_s]
+    propios = [(x - mueve_v[0]) * 1000 for x in mueve_s]
+    print(f"  {a:9.2f} s: imagen empieza en {v[0][0]:.3f}, sonido en {s[0][0]:.3f}; "
+          f"desfase {propios[0]:.1f} al empezar, {propios[-1]:.1f} al acabar, de {min(propios):.1f} a {max(propios):.1f} ms")
+    desfases += [x / 1000 for x in propios]
 # Android 10 cuenta el silencio técnico con que empieza todo AAC (23 ms) y atrasa el sonido eso.
 # No se nota, pero tiene que ser igual en todos los trozos: si creciera, se perdería la sincronía.
 print(f"sonido respecto a la imagen: de {min(desfases) * 1000:.1f} a {max(desfases) * 1000:.1f} ms")
