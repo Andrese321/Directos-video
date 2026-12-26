@@ -1,8 +1,10 @@
 """Revisa un video con transiciones y música comparando imagen y sonido con el original.
 
 Uso: verificar_edicion.py original.mp4 resultado.mp4 cortes.txt capitulos.txt
+Si hay un segundo video (original-2.mp4 con cortes-2.txt), sus partes van después.
 Las canciones de prueba son un tono de 440 Hz (9 s) y otro de 660 Hz (6 s), al 20 % de volumen.
 """
+import os
 import re
 import subprocess
 import sys
@@ -10,6 +12,10 @@ import sys
 import numpy as np
 
 original, resultado, cortes_txt, capitulos_txt = sys.argv[1:]
+segundo = original.replace(".mp4", "-2.mp4")
+fuentes = [(original, cortes_txt)]
+if os.path.exists(segundo):
+    fuentes.append((segundo, cortes_txt.replace(".txt", "-2.txt")))
 R = 16000
 W, H = 160, 90
 
@@ -42,39 +48,39 @@ def pistas(archivo):
 
 seg = lambda h, m, s: int(h) * 3600 + int(m) * 60 + int(s)
 cortes, capitulo, capitulos = [], "", []
-for linea in open(cortes_txt, encoding="utf-8"):
+for archivo, linea in ((v, l) for v, t in fuentes for l in open(t, encoding="utf-8")):
     m = re.match(r"(\d+):(\d+):(\d+) - (\d+):(\d+):(\d+)", linea)
     if m:
         g = m.groups()
-        inicio = sum(b - a for a, b, _ in cortes)
+        inicio = sum(c[1] - c[0] for c in cortes)
         if not cortes or cortes[-1][2] != capitulo:
             capitulos.append(inicio)
-        cortes.append((seg(*g[:3]), seg(*g[3:]), capitulo))
+        cortes.append((seg(*g[:3]), seg(*g[3:]), capitulo, archivo))
     elif linea.strip():
         capitulo = linea.strip()
-total = sum(b - a for a, b, _ in cortes)
+total = sum(c[1] - c[0] for c in cortes)
 
 dura = float(correr("ffprobe", "-v", "error", "-show_entries", "format=duration", "-of", "csv=p=0", resultado))
 print("color:", *[correr("ffprobe", "-v", "error", "-select_streams", "v", "-show_entries", "stream=color_space,color_range,width,height,bit_rate",
-                         "-of", "csv=p=0", f).decode().strip() for f in (original, resultado)], sep="  ")
+                         "-of", "csv=p=0", f).decode().strip() for f in [v for v, _ in fuentes] + [resultado]], sep="  ")
 print(f"dura {dura:.2f} s, esperaba {total}; pistas: {pistas(resultado)}")
 assert abs(dura - total) < 0.15
 assert [int(l.split()[0]) / 1e6 for l in open(capitulos_txt, encoding="utf-8")] == capitulos
 
 nuevo = cuadros(resultado, 0, total + 1)
-con_sonido = "audio" in pistas(original)
 mezcla = sonido(resultado, 0, total + 1)
 fallos, base = [], 0
-for a, b, _ in cortes:
+for a, b, _, archivo in cortes:
+    con_sonido = "audio" in pistas(archivo)
     # Imagen: cada cuadro debe ser el mismo del original, con un cuadro de margen.
-    fuente = cuadros(original, a, b - a)
+    fuente = cuadros(archivo, a, b - a)
     movidos, parecido = [], []
     for i in range(20, len(fuente) - 20, 7):
         n = nuevo[base * 30 + i]
         d = [np.abs(fuente[j] - n).mean() for j in range(i - 8, i + 9)]
         movidos.append(int(np.argmin(d)) - 8)
         parecido.append(min(d))
-    texto = f"parte {a}-{b}: imagen movida de {min(movidos)} a {max(movidos)} cuadros, diferencia {np.mean(parecido):.1f}"
+    texto = f"{os.path.basename(archivo)} parte {a}-{b}: imagen movida de {min(movidos)} a {max(movidos)} cuadros, diferencia {np.mean(parecido):.1f}"
     # Los compresores de video de los Android simulados cambian un poco el tono de los colores
     # muy vivos (cada versión hacia un lado). Aquí solo se detecta una imagen equivocada o rota.
     if max(map(abs, movidos)) > 1 or np.mean(parecido) > 14:
@@ -88,7 +94,7 @@ for a, b, _ in cortes:
             fallos.append("transición")
     # Sonido: buscar el desfase entre el original y la mezcla.
     if con_sonido:
-        x = sonido(original, a + 0.7, 1.6)
+        x = sonido(archivo, a + 0.7, 1.6)
         y = mezcla[int((base + 0.7) * R): int((base + 0.7) * R) + len(x)]
         x = x[:len(y)]
         c = np.fft.irfft(np.fft.rfft(y, 2 * len(x)) * np.conj(np.fft.rfft(x, 2 * len(x))))

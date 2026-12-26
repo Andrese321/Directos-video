@@ -22,12 +22,12 @@ jobs:
   probar:
     needs: crear
     runs-on: ubuntu-latest
-    timeout-minutes: 15 # si GitHub se atasca, que no se quede esperando
+    timeout-minutes: 20 # si GitHub se atasca, que no se quede esperando
     strategy:
       fail-fast: false
       matrix:
         android: [29, 34]
-        caso: [corto, largo, seis, editar, mudo, editarseis, carpeta]
+        caso: [corto, largo, seis, editar, mudo, editarseis, carpeta, dos, dosmudo, doslargos]
     steps:
       - uses: actions/checkout@v4
       - uses: actions/download-artifact@v4
@@ -43,13 +43,13 @@ jobs:
           intentar 60 sudo apt-get update -q
           intentar 120 sudo DEBIAN_FRONTEND=noninteractive apt-get install -yq ffmpeg python3-numpy
           mkdir -p "$RUNNER_TEMP/videos"
-          intentar 120 pruebas/generar.sh "$RUNNER_TEMP/videos" ${{ matrix.caso }}
+          intentar 240 pruebas/generar.sh "$RUNNER_TEMP/videos" ${{ matrix.caso }}
       - uses: reactivecircus/android-emulator-runner@v2
         with:
           api-level: ${{ matrix.android }}
           arch: x86_64
           profile: pixel_5
-          disk-size: 14G
+          disk-size: 24G
           script: PATH="/usr/bin:$PATH" pruebas/emulador.sh "$RUNNER_TEMP/videos" ${{ matrix.caso }}
       - name: Capturas (en texto, para verlas desde el registro)
         if: always()

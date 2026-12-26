@@ -17,10 +17,10 @@ class Cancelado : Exception()
 /** [mayorAdelanto] es lo que más se adelantó un corte, o null si quedaron exactos. */
 data class Resultado(val duracion: Long, val capitulos: List<Capitulo>, val mayorAdelanto: Long?)
 
-fun comprobarDuracion(cortes: List<Corte>, duracion: Long) {
+fun comprobarDuracion(cortes: List<Corte>, duracion: Long, cual: String = "video") {
     cortesFueraDelVideo(cortes, duracion).firstOrNull()?.let {
         throw ErrorDeCorte(
-            "El corte ${comoReloj(it.inicio)} - ${comoReloj(it.fin)} se sale del video, " +
+            "El corte ${comoReloj(it.inicio)} - ${comoReloj(it.fin)} se sale del $cual, " +
                 "que dura ${comoReloj(duracion)}. ¿Elegiste el directo correcto?"
         )
     }

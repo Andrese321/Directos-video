@@ -13,6 +13,7 @@ import androidx.media3.common.MimeTypes
 import androidx.media3.common.audio.AudioProcessor
 import androidx.media3.common.audio.BaseAudioProcessor
 import androidx.media3.common.util.UnstableApi
+import androidx.media3.effect.Presentation
 import androidx.media3.effect.RgbMatrix
 import androidx.media3.transformer.Composition
 import androidx.media3.transformer.DefaultEncoderFactory
@@ -34,7 +35,7 @@ import java.util.concurrent.TimeUnit
  * El trabajo pesado lo hace Media3, la biblioteca de video de Google.
  */
 @OptIn(UnstableApi::class)
-class Editor(private val contexto: Context, private val video: Uri) {
+class Editor(private val contexto: Context, private val videos: List<Uri>) {
 
     /** Por dónde va, en tiempo del video final. Lo actualiza el efecto de brillo en cada cuadro. */
     @Volatile private var momentoActual = 0L
@@ -46,17 +47,21 @@ class Editor(private val contexto: Context, private val video: Uri) {
         cancelado: () -> Boolean,
         avance: (hecho: Long, total: Long, corte: Corte) -> Unit,
     ): Resultado {
-        val datos = leerDatos(video) ?: throw ErrorDeCorte("No pude abrir el video. Comprueba que esté en el teléfono y sea MP4.")
-        comprobarDuracion(cortes, datos.duracion)
-        val ajustados = cortes.map { it.copy(fin = it.fin.coerceAtMost(datos.duracion)) }
+        val datos = videos.mapIndexed { i, uri ->
+            val cual = if (videos.size > 1) "video ${i + 1}" else "video"
+            leerDatos(uri)?.also { comprobarDuracion(cortes.filter { corte -> corte.video == i }, it.duracion, cual) }
+                ?: throw ErrorDeCorte("No pude abrir el $cual. Comprueba que esté en el teléfono y sea MP4.")
+        }
+        val calidad = datos.maxOf { it.calidad }
+        val ajustados = cortes.map { it.copy(fin = it.fin.coerceAtMost(datos[it.video].duracion)) }
         val escenas = montar(ajustados, opciones.transiciones)
         val total = escenas.sumOf { it.duracion }
         // Durante un momento hay dos copias: la que se crea y la que pasa a la galería.
-        val necesario = 2 * (datos.calidad + 200_000L) / 8 * (total / SEGUNDO)
+        val necesario = 2 * (calidad + 200_000L) / 8 * (total / SEGUNDO)
         if (salida.absoluteFile.parentFile!!.usableSpace < necesario) {
             throw ErrorDeCorte("Falta espacio: libera unos ${"%.1f".format(necesario / 1e9)} GB en el teléfono e inténtalo otra vez.")
         }
-        val composicion = componer(escenas, opciones, total)
+        val composicion = componer(escenas, opciones, total, datos)
 
         val terminado = CountDownLatch(1)
         var error: ExportException? = null
@@ -73,7 +78,7 @@ class Editor(private val contexto: Context, private val video: Uri) {
                     .setMaxDelayBetweenMuxerSamplesMs(120_000) // un directo de 6 horas tarda en abrirse
                     .setEncoderFactory(
                         DefaultEncoderFactory.Builder(contexto)
-                            .setRequestedVideoEncoderSettings(VideoEncoderSettings.Builder().setBitrate(datos.calidad).build())
+                            .setRequestedVideoEncoderSettings(VideoEncoderSettings.Builder().setBitrate(calidad).build())
                             .build()
                     )
                     .addListener(object : Transformer.Listener {
@@ -106,7 +111,7 @@ class Editor(private val contexto: Context, private val video: Uri) {
         return Resultado(total, capitulosDe(ajustados, escenas.map { it.inicio }), mayorAdelanto = null)
     }
 
-    private fun componer(escenas: List<Escena>, opciones: Opciones, total: Long): Composition {
+    private fun componer(escenas: List<Escena>, opciones: Opciones, total: Long, datos: List<Datos>): Composition {
         val cuentaPartes = Cuenta()
         val partes = escenas.mapIndexed { i, escena ->
             // Solo la primera parte: así todo el sonido se adelanta lo mismo que luego atrasa el compresor.
@@ -115,11 +120,16 @@ class Editor(private val contexto: Context, private val video: Uri) {
             val volumen = Volumen(cuentaPartes, escena.inicio, escena.duracion, omitir) { t ->
                 nivel(t, escena.duracion, escena.entrada / 2, escena.salida / 2)
             }
-            EditedMediaItem.Builder(recorte(video, escena.corte.inicio, escena.corte.fin))
+            EditedMediaItem.Builder(recorte(videos[escena.corte.video], escena.corte.inicio, escena.corte.fin))
                 .setEffects(Effects(listOf<AudioProcessor>(volumen), emptyList()))
                 .build()
         }
-        val secuencias = mutableListOf(EditedMediaItemSequence.Builder(partes).build())
+        val secuencias = mutableListOf(
+            EditedMediaItemSequence.Builder(partes)
+                // Si el primer video es mudo y otro no, hay que avisar de que habrá sonido.
+                .experimentalSetForceAudioTrack(videos.size > 1 && datos.any { it.tieneSonido })
+                .build()
+        )
 
         if (opciones.canciones.isNotEmpty()) {
             val canciones = opciones.canciones.map(Uri::parse)
@@ -149,8 +159,14 @@ class Editor(private val contexto: Context, private val video: Uri) {
                 return floatArrayOf(b, 0f, 0f, 0f, 0f, b, 0f, 0f, 0f, 0f, b, 0f, 0f, 0f, 0f, 1f)
             }
         }
+        val efectos = mutableListOf<Effect>(oscurecer)
+        if (videos.size > 1) {
+            // Todos al tamaño del más grande. El que tenga otra forma lleva bordes negros, sin deformarse.
+            val grande = datos.maxBy { it.ancho * it.alto }
+            efectos.add(0, Presentation.createForWidthAndHeight(grande.ancho, grande.alto, Presentation.LAYOUT_SCALE_TO_FIT))
+        }
         return Composition.Builder(secuencias)
-            .setEffects(Effects(emptyList(), listOf<Effect>(oscurecer)))
+            .setEffects(Effects(emptyList(), efectos))
             .build()
     }
 
@@ -159,17 +175,25 @@ class Editor(private val contexto: Context, private val video: Uri) {
             MediaItem.ClippingConfiguration.Builder().setStartPositionUs(inicio).setEndPositionUs(fin).build()
         ).build()
 
-    private data class Datos(val duracion: Long, val calidad: Int)
+    private data class Datos(val duracion: Long, val calidad: Int, val ancho: Int, val alto: Int, val tieneSonido: Boolean)
 
     private fun leerDatos(uri: Uri): Datos? = runCatching {
         val lector = MediaMetadataRetriever()
         try {
             lector.setDataSource(contexto, uri)
             fun numero(clave: Int) = lector.extractMetadata(clave)?.toLongOrNull() ?: 0L
-            val puntos = numero(MediaMetadataRetriever.METADATA_KEY_VIDEO_WIDTH) * numero(MediaMetadataRetriever.METADATA_KEY_VIDEO_HEIGHT)
+            val ancho = numero(MediaMetadataRetriever.METADATA_KEY_VIDEO_WIDTH).toInt()
+            val alto = numero(MediaMetadataRetriever.METADATA_KEY_VIDEO_HEIGHT).toInt()
+            val girado = numero(MediaMetadataRetriever.METADATA_KEY_VIDEO_ROTATION) % 180 != 0L
             // Más datos por segundo que el original, para que no se note que se comprimió otra vez.
-            val calidad = maxOf(numero(MediaMetadataRetriever.METADATA_KEY_BITRATE) * 3 / 2, puntos * 4).coerceIn(1_000_000, 16_000_000)
-            Datos(numero(MediaMetadataRetriever.METADATA_KEY_DURATION) * 1000, calidad.toInt())
+            val calidad = maxOf(numero(MediaMetadataRetriever.METADATA_KEY_BITRATE) * 3 / 2, ancho * alto * 4L).coerceIn(1_000_000, 16_000_000)
+            Datos(
+                duracion = numero(MediaMetadataRetriever.METADATA_KEY_DURATION) * 1000,
+                calidad = calidad.toInt(),
+                ancho = if (girado) alto else ancho,
+                alto = if (girado) ancho else alto,
+                tieneSonido = lector.extractMetadata(MediaMetadataRetriever.METADATA_KEY_HAS_AUDIO) == "yes",
+            )
         } finally {
             lector.release()
         }

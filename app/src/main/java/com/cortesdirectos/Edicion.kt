@@ -4,8 +4,11 @@ package com.cortesdirectos
 
 /** Lo que eliges en la pantalla, además de los cortes. */
 data class Opciones(val transiciones: Boolean, val canciones: List<String>, val volumenMusica: Int) {
-    /** Sin transiciones ni música basta con copiar, que es mucho más rápido. */
-    val soloCopiar: Boolean get() = !transiciones && canciones.isEmpty()
+    /**
+     * Sin transiciones ni música basta con copiar, que es mucho más rápido.
+     * Con varios videos no: cada uno puede venir comprimido de otra forma, y pegados tal cual fallarían.
+     */
+    fun soloCopiar(videos: Int): Boolean = !transiciones && canciones.isEmpty() && videos == 1
 }
 
 private const val FUNDIDO_ENTRE_PARTES = 200_000L // 0,2 s para oscurecer y otro tanto para aclarar
@@ -27,7 +30,7 @@ fun montar(cortes: List<Corte>, transiciones: Boolean): List<Escena> {
         // En una parte muy corta, el fundido nunca ocupa más de un cuarto.
         val maximo = (corte.fin - corte.inicio) / 4
         fun fundidoCon(otro: Corte) =
-            (if (otro.capitulo == corte.capitulo) FUNDIDO_ENTRE_PARTES else FUNDIDO_ENTRE_CAPITULOS).coerceAtMost(maximo)
+            (if (otro.capitulo == corte.capitulo && otro.video == corte.video) FUNDIDO_ENTRE_PARTES else FUNDIDO_ENTRE_CAPITULOS).coerceAtMost(maximo)
 
         val entrada = if (!transiciones || anterior == null) 0 else fundidoCon(anterior)
         val salida = if (!transiciones) 0 else siguiente?.let(::fundidoCon) ?: FUNDIDO_FINAL.coerceAtMost(maximo)

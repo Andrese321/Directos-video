@@ -44,14 +44,14 @@ class ServicioCorte : Service() {
         }
         if (hilo != null) return START_NOT_STICKY // ya hay un trabajo en marcha
 
-        val video = intent?.data
-        val texto = intent?.getStringExtra(TEXTO)
+        val videos = intent?.getStringArrayListExtra(VIDEOS).orEmpty().map(Uri::parse)
+        val textos = intent?.getStringArrayListExtra(TEXTOS).orEmpty()
         val opciones = Opciones(
             transiciones = intent?.getBooleanExtra(TRANSICIONES, false) ?: false,
             canciones = intent?.getStringArrayListExtra(CANCIONES).orEmpty(),
             volumenMusica = intent?.getIntExtra(VOLUMEN, 20) ?: 20,
         )
-        if (video == null || texto == null) {
+        if (videos.isEmpty() || videos.size != textos.size) {
             stopSelf()
             return START_NOT_STICKY
         }
@@ -59,7 +59,7 @@ class ServicioCorte : Service() {
         getSystemService(NotificationManager::class.java).createNotificationChannel(
             NotificationChannel(CANAL, "Avance del corte", NotificationManager.IMPORTANCE_LOW)
         )
-        val inicial = Estado.Trabajando(0, 1, leerCortes(texto).cortes.size, "Preparando", null)
+        val inicial = Estado.Trabajando(0, 1, leerVarios(textos).cortes.size, "Preparando", null)
         Progreso.publicar(inicial)
         startForeground(1, notificacion(inicial), ServiceInfo.FOREGROUND_SERVICE_TYPE_DATA_SYNC)
 
@@ -67,9 +67,9 @@ class ServicioCorte : Service() {
             // Evita que el procesador se duerma con la pantalla apagada.
             val despierto = getSystemService(PowerManager::class.java)
                 .newWakeLock(PowerManager.PARTIAL_WAKE_LOCK, "cortes:cortador")
-            despierto.acquire(3 * 60 * 60 * 1000L)
+            despierto.acquire(10 * 60 * 60 * 1000L)
             val final = try {
-                trabajar(video, texto, opciones)
+                trabajar(videos, textos, opciones)
             } catch (e: Cancelado) {
                 Estado.Reposo
             } catch (e: ErrorDeCorte) {
@@ -94,8 +94,8 @@ class ServicioCorte : Service() {
         super.onDestroy()
     }
 
-    private fun trabajar(video: Uri, texto: String, opciones: Opciones): Estado {
-        val archivo = leerCortes(texto)
+    private fun trabajar(videos: List<Uri>, textos: List<String>, opciones: Opciones): Estado {
+        val archivo = leerVarios(textos)
         val comienzo = SystemClock.elapsedRealtime()
         val nombre = nombreDeArchivo(archivo.titulo) + ".mp4"
         val datos = ContentValues().apply {
@@ -116,7 +116,7 @@ class ServicioCorte : Service() {
                 val pasado = ahora - comienzo
                 val restante = if (pasado > 2000 && hecho > 0) pasado * (total - hecho) / hecho / 1000 else null
                 val estado = Estado.Trabajando(
-                    (hecho * 100 / total).toInt(), archivo.cortes.indexOfFirst { it.inicio == corte.inicio } + 1,
+                    (hecho * 100 / total).toInt(), archivo.cortes.indexOfFirst { it.inicio == corte.inicio && it.video == corte.video } + 1,
                     archivo.cortes.size, corte.descripcion, restante,
                 )
                 Progreso.publicar(estado)
@@ -127,12 +127,12 @@ class ServicioCorte : Service() {
         // Media3 escribe en un archivo propio de la app. Al terminar se copia a la galería y se borra.
         val temporal = File(externalCacheDir ?: cacheDir, "editando.mp4")
         try {
-            val resultado = if (opciones.soloCopiar) {
+            val resultado = if (opciones.soloCopiar(videos.size)) {
                 contentResolver.openFileDescriptor(destino, "rw")!!.use { salida ->
-                    Cortador(this, video).cortar(archivo.cortes, salida.fileDescriptor, { cancelado }, avisar)
+                    Cortador(this, videos.first()).cortar(archivo.cortes, salida.fileDescriptor, { cancelado }, avisar)
                 }
             } else {
-                Editor(this, video).editar(archivo.cortes, opciones, temporal, { cancelado }, avisar).also {
+                Editor(this, videos).editar(archivo.cortes, opciones, temporal, { cancelado }, avisar).also {
                     contentResolver.openOutputStream(destino, "w")!!.use { salida ->
                         temporal.inputStream().use { it.copyTo(salida, 1024 * 1024) }
                     }
@@ -185,22 +185,25 @@ class ServicioCorte : Service() {
 
     companion object {
         private const val CANAL = "avance"
-        private const val TEXTO = "texto"
+        private const val VIDEOS = "videos"
+        private const val TEXTOS = "textos"
         private const val TRANSICIONES = "transiciones"
         private const val CANCIONES = "canciones"
         private const val VOLUMEN = "volumen"
         private const val CANCELAR = "cancelar"
 
-        fun intentCortar(contexto: Context, video: Uri, texto: String, opciones: Opciones): Intent =
-            Intent(contexto, ServicioCorte::class.java).setData(video).putExtra(TEXTO, texto)
+        fun intentCortar(contexto: Context, videos: List<Uri>, textos: List<String>, opciones: Opciones): Intent =
+            Intent(contexto, ServicioCorte::class.java)
+                .putStringArrayListExtra(VIDEOS, ArrayList(videos.map(Uri::toString)))
+                .putStringArrayListExtra(TEXTOS, ArrayList(textos))
                 .putExtra(TRANSICIONES, opciones.transiciones)
                 .putStringArrayListExtra(CANCIONES, ArrayList(opciones.canciones))
                 .putExtra(VOLUMEN, opciones.volumenMusica)
                 .addFlags(Intent.FLAG_GRANT_READ_URI_PERMISSION)
                 .apply {
-                    // Pasa también el permiso para leer cada canción.
-                    opciones.canciones.map(Uri::parse).forEach { uri ->
-                        clipData?.addItem(ClipData.Item(uri)) ?: run { clipData = ClipData.newRawUri("canciones", uri) }
+                    // Pasa el permiso para leer cada video y cada canción.
+                    (videos + opciones.canciones.map(Uri::parse)).forEach { uri ->
+                        clipData?.addItem(ClipData.Item(uri)) ?: run { clipData = ClipData.newRawUri("archivos", uri) }
                     }
                 }
 

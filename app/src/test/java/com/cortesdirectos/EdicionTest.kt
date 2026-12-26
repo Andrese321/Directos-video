@@ -18,6 +18,19 @@ class EdicionTest {
         assertEquals(1f, brillo(escenas, 12 * SEGUNDO))
     }
 
+    @Test fun variosVideosVanEnFila() {
+        val archivo = leerVarios(listOf("Uno\n0:00:10 - 0:00:20 | a", "Dos\n0:00:05 - 0:00:09 | b\n0:00:08 - 0:00:07 | mal"))
+        assertEquals(listOf(0, 1), archivo.cortes.map { it.video })
+        assertEquals("Uno", archivo.titulo)
+        assertEquals(1, archivo.errores.size)
+        assertTrue(archivo.errores.first().startsWith("Video 2. Línea 3"))
+        val escenas = montar(archivo.cortes, true)
+        assertEquals(10 * SEGUNDO, escenas[1].inicio)
+        assertEquals(500_000L, escenas[1].entrada)
+        assertTrue(Opciones(false, emptyList(), 20).soloCopiar(1))
+        assertTrue(!Opciones(false, emptyList(), 20).soloCopiar(2))
+    }
+
     @Test fun sinTransicionesNoSeOscurece() {
         val escenas = montar(listOf(corte("A", 0, 5), corte("B", 9, 12)), false)
         assertTrue((0..8).all { brillo(escenas, it * SEGUNDO) == 1f })

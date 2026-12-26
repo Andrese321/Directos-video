@@ -5,8 +5,8 @@ package com.cortesdirectos
 
 const val SEGUNDO = 1_000_000L
 
-/** Una parte del directo que se queda. */
-data class Corte(val capitulo: String, val inicio: Long, val fin: Long, val descripcion: String)
+/** Una parte del directo que se queda. [video] dice de cuál sale, si hay varios: 0 es el primero. */
+data class Corte(val capitulo: String, val inicio: Long, val fin: Long, val descripcion: String, val video: Int = 0)
 
 /** Lo que sale de leer el archivo: el título, los cortes y las líneas que están mal. */
 data class ArchivoDeCortes(val titulo: String, val cortes: List<Corte>, val errores: List<String>) {
@@ -60,6 +60,17 @@ fun leerCortes(texto: String): ArchivoDeCortes {
         }
     }
     return ArchivoDeCortes(titulo, cortes, errores)
+}
+
+/** Lee los cortes de varios videos y los pone en fila: todos los del primero, luego los del segundo... */
+fun leerVarios(textos: List<String>): ArchivoDeCortes {
+    val leidos = textos.map(::leerCortes)
+    if (leidos.size == 1) return leidos.first()
+    return ArchivoDeCortes(
+        titulo = leidos.firstOrNull { it.titulo.isNotEmpty() }?.titulo.orEmpty(),
+        cortes = leidos.flatMapIndexed { i, archivo -> archivo.cortes.map { it.copy(video = i) } },
+        errores = leidos.flatMapIndexed { i, archivo -> archivo.errores.map { "Video ${i + 1}. $it" } },
+    )
 }
 
 private fun aMicrosegundos(h: String, m: String, s: String): Long? {

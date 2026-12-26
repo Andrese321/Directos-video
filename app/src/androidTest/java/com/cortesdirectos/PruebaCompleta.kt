@@ -4,9 +4,11 @@ import android.app.Activity
 import android.content.ContentValues
 import android.content.Intent
 import android.graphics.Bitmap
+import android.graphics.Rect
 import android.net.Uri
 import android.provider.MediaStore
 import android.view.View
+import android.view.ViewGroup
 import android.widget.Button
 import android.widget.EditText
 import android.widget.ScrollView
@@ -27,13 +29,14 @@ class PruebaCompleta {
     private val instrumentos = InstrumentationRegistry.getInstrumentation()
     private val app = instrumentos.targetContext
     private val caso = InstrumentationRegistry.getArguments().getString("caso")!!
-    private val edita = "edit" in caso || caso == "mudo" || caso == "carpeta"
+    private val edita = "edit" in caso || caso == "mudo" || caso == "carpeta" || caso.startsWith("dos")
     private val coleccion = MediaStore.Video.Media.getContentUri(MediaStore.VOLUME_EXTERNAL_PRIMARY)
 
     @Test fun cortaElVideo() {
         val cortes = File("/data/local/tmp/$caso.txt").readText()
         app.contentResolver.delete(coleccion, null, null)
-        val video = meterEnLaGaleria(File("/data/local/tmp/$caso.mp4"))
+        val video = meterEnLaGaleria(caso)
+        val segundo = if (caso.startsWith("dos")) meterEnLaGaleria("$caso-2") else null
         val antes = videosEnLaGaleria()
         val pantalla = instrumentos.startActivitySync(
             Intent(app, MainActivity::class.java).addFlags(Intent.FLAG_ACTIVITY_NEW_TASK)
@@ -43,10 +46,19 @@ class PruebaCompleta {
         instrumentos.runOnMainSync {
             pantalla.findViewById<EditText>(R.id.textoCortes).setText(cortes)
             pantalla.usarVideo(video)
+            if (segundo != null) {
+                pantalla.findViewById<Button>(R.id.botonOtroVideo).performClick()
+                pantalla.findViewById<ViewGroup>(R.id.videos).getChildAt(1).findViewById<EditText>(R.id.textoCortes)
+                    .setText(File("/data/local/tmp/$caso-2.txt").readText())
+                pantalla.usarVideo(segundo, 1)
+            }
             pantalla.findViewById<Switch>(R.id.transiciones).isChecked = edita
             if (edita && caso != "carpeta") pantalla.agregarCanciones(listOf("cancion1.mp3", "cancion2.m4a").map(::meterCancion))
         }
         esperar("el botón Cortar", 20) { cortar.isEnabled }
+        if (segundo != null) {
+            foto(pantalla, "2-avance", R.id.botonOtroVideo)
+        }
         if (caso == "carpeta") elegirCarpeta(pantalla)
         if (edita) esperar("las canciones", 20) { "cancion2" in pantalla.findViewById<TextView>(R.id.listaCanciones).text }
         foto(pantalla, "1-revisar", if (edita) R.id.botonElegirVideo else R.id.textoCortes)
@@ -76,9 +88,35 @@ class PruebaCompleta {
         assertEquals(antes + 1, videosEnLaGaleria())
     }
 
-    private fun meterEnLaGaleria(archivo: File): Uri {
+    /** Al girar el teléfono, Android crea la pantalla de nuevo. No debe perderse ningún video. */
+    @Test fun alGirarNoSePierdeNada() {
+        if (caso != "dos") return
+        val pantalla = instrumentos.startActivitySync(
+            Intent(app, MainActivity::class.java).addFlags(Intent.FLAG_ACTIVITY_NEW_TASK or Intent.FLAG_ACTIVITY_CLEAR_TASK)
+        ) as MainActivity
+        fun textos(p: Activity) = p.findViewById<ViewGroup>(R.id.videos).let { lista ->
+            List(lista.childCount) { lista.getChildAt(it).findViewById<EditText>(R.id.textoCortes).text.toString() }
+        }
+        val espia = instrumentos.addMonitor(MainActivity::class.java.name, null, false)
+        instrumentos.runOnMainSync {
+            pantalla.findViewById<Button>(R.id.botonOtroVideo).performClick()
+            val lista = pantalla.findViewById<ViewGroup>(R.id.videos)
+            repeat(2) { lista.getChildAt(it).findViewById<EditText>(R.id.textoCortes).setText("video $it") }
+            pantalla.recreate()
+        }
+        val nueva = instrumentos.waitForMonitorWithTimeout(espia, 10_000)
+        instrumentos.waitForIdleSync()
+        assertEquals(listOf("video 0", "video 1"), textos(nueva))
+        instrumentos.runOnMainSync {
+            nueva.findViewById<ViewGroup>(R.id.videos).getChildAt(0).findViewById<Button>(R.id.botonQuitarVideo).performClick()
+        }
+        assertEquals(listOf("video 1"), textos(nueva))
+    }
+
+    private fun meterEnLaGaleria(nombre: String): Uri {
+        val archivo = File("/data/local/tmp/$nombre.mp4")
         val uri = app.contentResolver.insert(coleccion, ContentValues().apply {
-            put(MediaStore.Video.Media.DISPLAY_NAME, "directo-$caso.mp4")
+            put(MediaStore.Video.Media.DISPLAY_NAME, "directo-$nombre.mp4")
             put(MediaStore.Video.Media.MIME_TYPE, "video/mp4")
         })!!
         app.contentResolver.openOutputStream(uri)!!.use { salida -> archivo.inputStream().use { it.copyTo(salida, 1 shl 20) } }
@@ -124,7 +162,11 @@ class PruebaCompleta {
     private fun foto(pantalla: Activity, nombre: String, id: Int) {
         instrumentos.runOnMainSync {
             val panel = pantalla.findViewById<View>(id)
-            pantalla.findViewById<ScrollView>(R.id.deslizador).scrollTo(0, if (id == R.id.textoCortes) 0 else panel.top)
+            val deslizador = pantalla.findViewById<ScrollView>(R.id.deslizador)
+            val lugar = Rect().also { panel.getDrawingRect(it); deslizador.offsetDescendantRectToMyCoords(panel, it) }
+            // El botón de otro video se enseña abajo, para ver el apartado que tiene encima.
+            val margen = if (id == R.id.botonOtroVideo) deslizador.height * 3 / 4 else 0
+            deslizador.scrollTo(0, if (id == R.id.textoCortes) 0 else lugar.top - margen)
         }
         Thread.sleep(700)
         val imagen = instrumentos.uiAutomation.takeScreenshot() ?: return

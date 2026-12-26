@@ -11,11 +11,9 @@ import android.os.Build
 import android.os.Bundle
 import android.provider.DocumentsContract
 import android.provider.OpenableColumns
-import android.text.Editable
-import android.text.TextWatcher
 import android.view.View
+import android.view.ViewGroup
 import android.widget.Button
-import android.widget.EditText
 import android.widget.ProgressBar
 import android.widget.ScrollView
 import android.widget.SeekBar
@@ -30,32 +28,29 @@ private data class Cancion(val uri: Uri, val nombre: String, val duracion: Long)
 /** La única pantalla: cortes, video, revisar y cortar. */
 class MainActivity : Activity() {
 
-    private lateinit var textoCortes: EditText
     private lateinit var resumen: TextView
-    private lateinit var nombreVideo: TextView
     private lateinit var botonCortar: Button
 
     private lateinit var transiciones: Switch
     private lateinit var volumen: SeekBar
 
-    private var video: Uri? = null
+    private val bloques = mutableListOf<BloqueVideo>() // casi siempre uno solo
     private val canciones = mutableListOf<Cancion>()
-    private var duracionVideo: Long? = null
     private var estabaTrabajando = false
 
     override fun onCreate(guardado: Bundle?) {
         super.onCreate(guardado)
         setContentView(R.layout.pantalla)
-        textoCortes = findViewById(R.id.textoCortes)
         resumen = findViewById(R.id.resumen)
-        nombreVideo = findViewById(R.id.nombreVideo)
         botonCortar = findViewById(R.id.botonCortar)
 
         transiciones = findViewById(R.id.transiciones)
         volumen = findViewById(R.id.volumen)
 
-        findViewById<Button>(R.id.botonAbrirCortes).setOnClickListener { elegir("*/*", PEDIR_CORTES) }
-        findViewById<Button>(R.id.botonElegirVideo).setOnClickListener { elegir("video/*", PEDIR_VIDEO) }
+        findViewById<Button>(R.id.botonOtroVideo).setOnClickListener {
+            agregarBloque()
+            revisar()
+        }
         findViewById<Button>(R.id.botonAgregarCanciones).setOnClickListener { elegir("audio/*", PEDIR_CANCIONES) }
         findViewById<Button>(R.id.botonAlAzar).setOnClickListener {
             if (carpetaGuardada() == null) elegirCarpeta() else ponerCancionesAlAzar()
@@ -75,20 +70,22 @@ class MainActivity : Activity() {
             startService(ServicioCorte.intentCancelar(this))
         }
         botonCortar.setOnClickListener { cortar() }
-        textoCortes.addTextChangedListener(object : TextWatcher {
-            override fun beforeTextChanged(s: CharSequence?, a: Int, b: Int, c: Int) = Unit
-            override fun onTextChanged(s: CharSequence?, a: Int, b: Int, c: Int) = Unit
-            override fun afterTextChanged(s: Editable?) = revisar()
-        })
 
-        guardado?.getString("video")?.let { usarVideo(Uri.parse(it)) }
+        // Al girar el teléfono, Android crea la pantalla de nuevo: se recupera lo que había.
+        val textos = guardado?.getStringArrayList("textos") ?: arrayListOf("")
+        val videos = guardado?.getStringArrayList("videos") ?: arrayListOf("")
+        textos.forEachIndexed { i, texto ->
+            agregarBloque().textoCortes.setText(texto)
+            if (videos[i].isNotEmpty()) usarVideo(Uri.parse(videos[i]), i)
+        }
         guardado?.getStringArrayList("canciones")?.let { lista -> agregarCanciones(lista.map(Uri::parse)) }
         revisar()
     }
 
     override fun onSaveInstanceState(salida: Bundle) {
         super.onSaveInstanceState(salida)
-        video?.let { salida.putString("video", it.toString()) }
+        salida.putStringArrayList("textos", ArrayList(bloques.map { it.texto }))
+        salida.putStringArrayList("videos", ArrayList(bloques.map { it.video?.toString().orEmpty() }))
         salida.putStringArrayList("canciones", ArrayList(canciones.map { it.uri.toString() }))
     }
 
@@ -101,6 +98,23 @@ class MainActivity : Activity() {
     override fun onStop() {
         Progreso.alCambiar = null
         super.onStop()
+    }
+
+    /** Añade a la pantalla el apartado de otro video. */
+    private fun agregarBloque(): BloqueVideo {
+        val lista = findViewById<ViewGroup>(R.id.videos)
+        val bloque = BloqueVideo(layoutInflater.inflate(R.layout.video, lista, false))
+        lista.addView(bloque.vista)
+        bloques += bloque
+        bloque.botonAbrirCortes.setOnClickListener { elegir("*/*", PEDIR_CORTES + 10 * bloques.indexOf(bloque)) }
+        bloque.botonElegirVideo.setOnClickListener { elegir("video/*", PEDIR_VIDEO + 10 * bloques.indexOf(bloque)) }
+        bloque.botonQuitar.setOnClickListener {
+            lista.removeView(bloque.vista)
+            bloques -= bloque
+            revisar()
+        }
+        bloque.alCambiarTexto(::revisar)
+        return bloque
     }
 
     private fun elegir(tipo: String, codigo: Int) {
@@ -130,19 +144,22 @@ class MainActivity : Activity() {
             return
         }
         val uri = datos.data ?: return
-        if (codigo == PEDIR_VIDEO) {
+        // El código lleva dentro para qué video era: 2 es el primero, 12 el segundo...
+        val indice = codigo / 10
+        if (indice !in bloques.indices) return
+        if (codigo % 10 == PEDIR_VIDEO) {
             // Guardar el permiso, para poder leer el video aunque se cierre la pantalla.
             runCatching { contentResolver.takePersistableUriPermission(uri, Intent.FLAG_GRANT_READ_URI_PERMISSION) }
-            usarVideo(uri)
+            usarVideo(uri, indice)
         } else {
-            leerArchivoDeCortes(uri)
+            leerArchivoDeCortes(uri, bloques[indice])
         }
     }
 
-    private fun leerArchivoDeCortes(uri: Uri) {
+    private fun leerArchivoDeCortes(uri: Uri, bloque: BloqueVideo) {
         val bytes = runCatching {
             contentResolver.openInputStream(uri)!!.use { entrada ->
-                val memoria = ByteArray(200_001)
+                val memoria = ByteArray(50_001)
                 var leidos = 0
                 while (leidos < memoria.size) {
                     val n = entrada.read(memoria, leidos, memoria.size - leidos)
@@ -154,23 +171,24 @@ class MainActivity : Activity() {
         }.getOrNull()
         when {
             bytes == null -> avisar("No pude abrir ese archivo.")
-            bytes.size > 200_000 || bytes.contains(0) -> avisar("Ese archivo no es de texto. Elige el de los cortes.")
-            else -> textoCortes.setText(String(bytes))
+            bytes.size > 50_000 || bytes.contains(0) -> avisar("Ese archivo no es de texto. Elige el de los cortes.")
+            else -> bloque.textoCortes.setText(String(bytes))
         }
     }
 
-    fun usarVideo(uri: Uri) {
-        video = uri
-        duracionVideo = null
-        nombreVideo.text = "Leyendo el video…"
+    fun usarVideo(uri: Uri, indice: Int = 0) {
+        val bloque = bloques[indice]
+        bloque.video = uri
+        bloque.duracion = null
+        bloque.nombreVideo.text = "Leyendo el video…"
         revisar()
         thread {
             val nombre = nombreDe(uri)
             val duracion = duracionDe(uri)
             runOnUiThread {
-                if (video == uri) {
-                    duracionVideo = duracion
-                    nombreVideo.text =
+                if (bloque.video == uri) {
+                    bloque.duracion = duracion
+                    bloque.nombreVideo.text =
                         if (duracion != null) "$nombre\nDura ${comoReloj(duracion)}"
                         else "No pude leer «$nombre». Elige otro video."
                     revisar()
@@ -207,7 +225,7 @@ class MainActivity : Activity() {
     /** Cambia la lista por canciones al azar de la carpeta, las justas para cubrir el video. */
     private fun ponerCancionesAlAzar() {
         val carpeta = carpetaGuardada() ?: return
-        val total = leerCortes(textoCortes.text.toString()).duracion
+        val total = leerVarios(bloques.map { it.texto }).duracion
         if (total == 0L) {
             avisar("Pega primero los cortes, para saber cuánta música hace falta.")
             return
@@ -290,15 +308,23 @@ class MainActivity : Activity() {
 
     /** Comprueba los cortes y activa el botón solo si todo está bien. */
     private fun revisar() {
-        val archivo = leerCortes(textoCortes.text.toString())
+        val hayVarios = bloques.size > 1
+        bloques.forEachIndexed { i, bloque -> bloque.titular(i + 1, hayVarios) }
+        val archivo = leerVarios(bloques.map { it.texto })
         val problemas = archivo.errores.toMutableList()
-        duracionVideo?.let { duracion ->
-            cortesFueraDelVideo(archivo.cortes, duracion).forEach {
-                problemas += "${comoReloj(it.inicio)} - ${comoReloj(it.fin)} se sale del video. ¿Es el directo correcto?"
+        bloques.forEachIndexed { i, bloque ->
+            val cual = if (hayVarios) "video ${i + 1}" else "video"
+            val suyos = archivo.cortes.filter { it.video == i }
+            bloque.duracion?.let { duracion ->
+                cortesFueraDelVideo(suyos, duracion).forEach {
+                    problemas += "${comoReloj(it.inicio)} - ${comoReloj(it.fin)} se sale del $cual. ¿Es el directo correcto?"
+                }
             }
+            if (hayVarios && suyos.isEmpty()) problemas += "Faltan los cortes del $cual."
+            if (hayVarios && bloque.video == null) problemas += "Falta elegir el directo del $cual."
         }
         resumen.text = when {
-            textoCortes.text.isBlank() -> "Aquí verás la lista de partes antes de cortar."
+            bloques.all { it.texto.isBlank() } -> "Aquí verás la lista de partes antes de cortar."
             problemas.isNotEmpty() -> "Hay que corregir esto:\n\n" + problemas.joinToString("\n")
             archivo.cortes.isEmpty() -> "No encontré cortes. Deben ser así:\n0:03:22 - 0:04:21 | Descripción"
             else -> listaDePartes(archivo)
@@ -315,16 +341,22 @@ class MainActivity : Activity() {
         findViewById<View>(R.id.panelVolumen).visibility = if (hayMusica) View.VISIBLE else View.GONE
         findViewById<TextView>(R.id.textoVolumen).text = "Volumen de la música: ${volumen.progress} %"
         findViewById<TextView>(R.id.explicacionModo).text =
-            if (opciones().soloCopiar) "Modo rápido: suele tardar menos de dos minutos, pero cada parte puede empezar unos segundos antes."
+            if (opciones().soloCopiar(bloques.size)) "Modo rápido: suele tardar menos de dos minutos, pero cada parte puede empezar unos segundos antes."
             else "Los cortes quedan exactos. Tarda más, porque hay que crear el video de nuevo."
         botonCortar.isEnabled = problemas.isEmpty() && archivo.cortes.isNotEmpty() &&
-            duracionVideo != null && Progreso.estado !is Estado.Trabajando
+            bloques.all { it.duracion != null } && Progreso.estado !is Estado.Trabajando
     }
 
     private fun listaDePartes(archivo: ArchivoDeCortes): String = buildString {
         append("${archivo.cortes.size} partes · unos ${comoReloj(archivo.duracion)} en total\n")
         var capitulo = ""
+        var video = -1
         for (corte in archivo.cortes) {
+            if (bloques.size > 1 && corte.video != video) {
+                video = corte.video
+                capitulo = ""
+                append("\nVIDEO ${video + 1}\n")
+            }
             if (corte.capitulo != capitulo) {
                 capitulo = corte.capitulo
                 append("\n$capitulo\n")
@@ -334,9 +366,9 @@ class MainActivity : Activity() {
     }.trim()
 
     private fun cortar() {
-        val elegido = video ?: return
+        val videos = bloques.map { it.video ?: return }
         if (Build.VERSION.SDK_INT >= 33) requestPermissions(arrayOf(Manifest.permission.POST_NOTIFICATIONS), 0)
-        startForegroundService(ServicioCorte.intentCortar(this, elegido, textoCortes.text.toString(), opciones()))
+        startForegroundService(ServicioCorte.intentCortar(this, videos, bloques.map { it.texto }, opciones()))
     }
 
     private fun mostrar(estado: Estado) {
