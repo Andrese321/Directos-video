@@ -38,8 +38,12 @@ jobs:
           sudo udevadm control --reload-rules && sudo udevadm trigger --name-match=kvm
       - name: Crear los videos de prueba
         run: |
-          sudo apt-get update -q && sudo apt-get install -yq ffmpeg python3-numpy >/dev/null
-          mkdir -p "$RUNNER_TEMP/videos" && pruebas/generar.sh "$RUNNER_TEMP/videos" ${{ matrix.caso }}
+          # A veces la descarga o la creación se cuelgan: se corta y se intenta otra vez.
+          intentar() { for i in 1 2 3; do timeout -k 5 "$@" </dev/null && return; echo "Intento $i fallido"; sleep 3; done; return 1; }
+          intentar 60 sudo apt-get update -q
+          intentar 120 sudo DEBIAN_FRONTEND=noninteractive apt-get install -yq ffmpeg python3-numpy
+          mkdir -p "$RUNNER_TEMP/videos"
+          intentar 120 pruebas/generar.sh "$RUNNER_TEMP/videos" ${{ matrix.caso }}
       - uses: reactivecircus/android-emulator-runner@v2
         with:
           api-level: ${{ matrix.android }}
