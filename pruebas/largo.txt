@@ -41,3 +41,15 @@ Despedida
 2:05:36 - 2:06:26 | Cierre y lo que viene en el episodio 2
 
 Duración final: 26:09. El directo completo dura 2 horas y 6 minutos.
+
+QUÉ SE QUITA
+- La espera del principio y las pruebas de micrófono
+- Todo el rato en que el servidor no te deja entrar
+- El crafteador de shulkers
+- Los saludos a la gente del chat, la plática y lo que no es del proyecto (tu saludo del inicio sí se queda)
+- Las esperas y los momentos con lag
+
+QUÉ REVISAR
+Los cortes salen de lo que dices, no de la imagen.
+- 1:20:53 a 1:28:09: hablas poco mientras reparas. Mira si algún rato sobra.
+- 1:11:49 a 1:18:53: está fuera. Mira si ahí también reparas algo que quieras enseñar.

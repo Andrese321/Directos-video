@@ -13,6 +13,7 @@ class CortesTest {
         assertEquals(18, episodio.cortes.size)
         assertEquals("26:09", comoReloj(episodio.duracion))
         assertEquals("Qué vamos a hacer", episodio.cortes.first().capitulo)
+        assertEquals(6, episodio.cortes.map { it.capitulo }.distinct().size)
         assertEquals("EPISODIO 1 PREPARATIVOS PARA EL STAR PIERCER", nombreDeArchivo(episodio.titulo))
     }
 
