@@ -19,10 +19,10 @@ def correr(*orden):
 
 
 def cuadros(archivo, desde, dura):
-    """Cuadros pequeños en gris, a 30 por segundo exactos."""
+    """Cuadros pequeños en color de verdad (RGB), a 30 por segundo exactos."""
     crudo = correr("ffmpeg", "-v", "error", "-ss", f"{desde:.3f}", "-i", archivo, "-t", f"{dura:.3f}", "-map", "0:v",
-                   "-vf", f"fps=30,scale={W}:{H}:flags=area,format=gray", "-f", "rawvideo", "-")
-    return np.frombuffer(crudo, np.uint8).reshape(-1, H, W).astype(np.float32)
+                   "-vf", f"fps=30,scale={W}:{H}:flags=area,format=rgb24", "-f", "rawvideo", "-")
+    return np.frombuffer(crudo, np.uint8).reshape(-1, H, W * 3).astype(np.float32)
 
 
 def sonido(archivo, desde, dura):
@@ -55,6 +55,8 @@ for linea in open(cortes_txt, encoding="utf-8"):
 total = sum(b - a for a, b, _ in cortes)
 
 dura = float(correr("ffprobe", "-v", "error", "-show_entries", "format=duration", "-of", "csv=p=0", resultado))
+print("color:", *[correr("ffprobe", "-v", "error", "-select_streams", "v", "-show_entries", "stream=color_space,color_range,width,height,bit_rate",
+                         "-of", "csv=p=0", f).decode().strip() for f in (original, resultado)], sep="  ")
 print(f"dura {dura:.2f} s, esperaba {total}; pistas: {pistas(resultado)}")
 assert abs(dura - total) < 0.15
 assert [int(l.split()[0]) / 1e6 for l in open(capitulos_txt, encoding="utf-8")] == capitulos
