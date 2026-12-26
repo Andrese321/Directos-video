@@ -6,7 +6,7 @@ import org.junit.Assert.assertTrue
 import org.junit.Test
 
 class CortesTest {
-    private val episodio = leerCortes(File("../pruebas/episodio1.txt").readText())
+    private val episodio = leerCortes(File("../pruebas/largo.txt").readText())
 
     @Test fun leeElEpisodio1() {
         assertEquals(emptyList<String>(), episodio.errores)

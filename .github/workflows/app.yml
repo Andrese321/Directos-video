@@ -26,6 +26,7 @@ jobs:
       fail-fast: false
       matrix:
         android: [29, 34]
+        caso: [corto, largo, seis]
     steps:
       - uses: actions/checkout@v4
       - uses: actions/download-artifact@v4
@@ -37,17 +38,25 @@ jobs:
       - name: Crear los videos de prueba
         run: |
           which ffmpeg || (sudo apt-get update -q && sudo apt-get install -yq ffmpeg)
-          mkdir -p "$RUNNER_TEMP/videos" && pruebas/generar.sh "$RUNNER_TEMP/videos"
+          mkdir -p "$RUNNER_TEMP/videos" && pruebas/generar.sh "$RUNNER_TEMP/videos" ${{ matrix.caso }}
       - uses: reactivecircus/android-emulator-runner@v2
         with:
           api-level: ${{ matrix.android }}
           arch: x86_64
           profile: pixel_5
-          disk-size: 8G
-          script: pruebas/emulador.sh "$RUNNER_TEMP/videos"
+          disk-size: 14G
+          script: pruebas/emulador.sh "$RUNNER_TEMP/videos" ${{ matrix.caso }}
+      - name: Capturas (en texto, para verlas desde el registro)
+        if: always()
+        run: |
+          for f in resultado/*.png; do
+            [ -s "$f" ] || continue
+            ffmpeg -v error -y -i "$f" -vf scale=480:-2 -q:v 6 /tmp/c.jpg </dev/null
+            echo "FOTO $(basename "$f") $(base64 -w0 /tmp/c.jpg)"
+          done
       - uses: actions/upload-artifact@v4
         if: always()
-        with: { name: "resultado-${{ matrix.android }}", path: resultado }
+        with: { name: "resultado-${{ matrix.android }}-${{ matrix.caso }}", path: resultado }
 
   publicar:
     needs: probar

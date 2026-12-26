@@ -25,7 +25,11 @@ class PruebaCompleta {
 
     @Test fun cortaElVideo() {
         val cortes = File("/data/local/tmp/$caso.txt").readText()
-        val video = meterEnLaGaleria(File("/data/local/tmp/$caso.mp4"))
+        app.contentResolver.delete(coleccion, null, null)
+        val archivo = File("/data/local/tmp/$caso.mp4")
+        // El de seis horas se lee donde está, para no ocupar el doble. Los otros, desde la galería.
+        val video = if (caso == "seis") Uri.fromFile(archivo) else meterEnLaGaleria(archivo)
+        val antes = videosEnLaGaleria()
         val pantalla = instrumentos.startActivitySync(
             Intent(app, MainActivity::class.java).addFlags(Intent.FLAG_ACTIVITY_NEW_TASK)
         ) as MainActivity
@@ -38,13 +42,13 @@ class PruebaCompleta {
         esperar("el botón Cortar", 20) { cortar.isEnabled }
         foto(pantalla, "1-revisar", R.id.textoCortes)
 
-        if (caso == "largo") {
+        if (caso != "corto") {
             instrumentos.runOnMainSync { cortar.performClick() }
             esperar("que avance", 60) { (Progreso.estado as? Estado.Trabajando)?.let { it.porcentaje > 0 } ?: false }
             foto(pantalla, "2-avance", R.id.panelAvance)
             instrumentos.runOnMainSync { pantalla.findViewById<Button>(R.id.botonCancelar).performClick() }
             esperar("que se cancele", 20) { Progreso.estado == Estado.Reposo }
-            assertEquals("Al cancelar no debe quedar un video a medias", 1, videosEnLaGaleria())
+            assertEquals("Al cancelar no debe quedar un video a medias", antes, videosEnLaGaleria())
             Thread.sleep(1500) // que el servicio termine de cerrarse
             esperar("el botón otra vez", 10) { cortar.isEnabled }
         }
@@ -60,11 +64,10 @@ class PruebaCompleta {
             final.resultado.capitulos.joinToString("\n") { "${it.inicio} ${it.nombre}" }
         )
         println("$caso: ${final.segundos} s, adelanto ${final.resultado.mayorAdelanto}")
-        assertEquals(2, videosEnLaGaleria())
+        assertEquals(antes + 1, videosEnLaGaleria())
     }
 
     private fun meterEnLaGaleria(archivo: File): Uri {
-        app.contentResolver.delete(coleccion, null, null)
         val uri = app.contentResolver.insert(coleccion, ContentValues().apply {
             put(MediaStore.Video.Media.DISPLAY_NAME, "directo-$caso.mp4")
             put(MediaStore.Video.Media.MIME_TYPE, "video/mp4")

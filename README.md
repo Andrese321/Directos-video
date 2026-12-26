@@ -27,5 +27,5 @@ a comprimir y solo se puede empezar en una imagen completa («cuadro clave»).
 | `ServicioCorte.kt` | Trabaja en segundo plano y muestra la notificación. |
 | `MainActivity.kt` | La pantalla. Su diseño está en `res/layout/pantalla.xml`. |
 
-En cada cambio, GitHub crea la app y corta un video de 1 minuto y otro de 2 horas en un
+En cada cambio, GitHub crea la app y corta videos de 1 minuto, 2 horas y 6 horas en un
 Android simulado (`pruebas/`). Solo publica la versión si todo sale bien.
