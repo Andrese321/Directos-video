@@ -33,11 +33,16 @@ probar() {
 }
 probar
 if grep -q "SIMULADOR MAL ARRANCADO" resultado/prueba.log; then
-  adb reboot
-  sleep 5
+  # El límite de memoria llegó tarde. Ahora ya está puesto: basta con que Android vuelva a leerlo.
+  adb root
+  sleep 3
   adb wait-for-device
+  adb shell 'stop; setprop sys.boot_completed 0; start'
   for _ in $(seq 60); do [ "$(adb shell getprop sys.boot_completed | tr -d '\r')" = 1 ] && break; sleep 2; done
   sleep 10
+  adb unroot || true
+  sleep 3
+  adb wait-for-device
   probar
 fi
 adb logcat -d > resultado/logcat.txt || true
