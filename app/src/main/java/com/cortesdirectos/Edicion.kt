@@ -45,12 +45,6 @@ fun nivel(momento: Long, duracion: Long, entrada: Long, salida: Long): Float {
     return minOf(subiendo, bajando).coerceIn(0f, 1f)
 }
 
-/** El brillo de la imagen en un momento del video final. */
-fun brillo(escenas: List<Escena>, momento: Long): Float {
-    val escena = escenas.lastOrNull { it.inicio <= momento } ?: return 1f
-    return nivel(momento - escena.inicio, escena.duracion, escena.entrada, escena.salida)
-}
-
 /**
  * Toma canciones de una lista ya barajada hasta cubrir [total]. No repite ninguna:
  * si no alcanzan, las devuelve todas y repartirMusica se encarga de volver a empezar.

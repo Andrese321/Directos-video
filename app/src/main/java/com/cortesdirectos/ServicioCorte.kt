@@ -109,12 +109,19 @@ class ServicioCorte : Service() {
             ?: throw ErrorDeCorte("No pude crear el video nuevo en la galería.")
 
         var ultimoAviso = 0L
+        // Para calcular lo que falta: desde cuándo avanza y desde qué punto (puede haber partes ya hechas).
+        var desde = comienzo
+        var base = -1L
         val avisar = { hecho: Long, total: Long, corte: Corte ->
             val ahora = SystemClock.elapsedRealtime()
+            if (base < 0 || hecho <= base) {
+                base = hecho
+                desde = ahora
+            }
             if (ahora - ultimoAviso >= 1000) {
                 ultimoAviso = ahora
-                val pasado = ahora - comienzo
-                val restante = if (pasado > 2000 && hecho > 0) pasado * (total - hecho) / hecho / 1000 else null
+                val pasado = ahora - desde
+                val restante = if (pasado > 2000) pasado * (total - hecho) / (hecho - base) / 1000 else null
                 val estado = Estado.Trabajando(
                     (hecho * 100 / total).toInt(), archivo.cortes.indexOfFirst { it.inicio == corte.inicio && it.video == corte.video } + 1,
                     archivo.cortes.size, corte.descripcion, restante,
@@ -124,27 +131,23 @@ class ServicioCorte : Service() {
             }
         }
 
-        // Media3 escribe en un archivo propio de la app. Al terminar se copia a la galería y se borra.
-        val temporal = File(externalCacheDir ?: cacheDir, "editando.mp4")
+        // Aquí guarda Editor las partes terminadas. Si algo falla se quedan, para seguir desde ahí.
+        val carpeta = File(externalCacheDir ?: cacheDir, "partes")
         try {
-            val resultado = if (opciones.soloCopiar(videos.size)) {
-                contentResolver.openFileDescriptor(destino, "rw")!!.use { salida ->
+            val resultado = contentResolver.openFileDescriptor(destino, "rw")!!.use { salida ->
+                if (opciones.soloCopiar(videos.size)) {
                     Cortador(this, videos.first()).cortar(archivo.cortes, salida.fileDescriptor, { cancelado }, avisar)
-                }
-            } else {
-                Editor(this, videos).editar(archivo.cortes, opciones, temporal, { cancelado }, avisar).also {
-                    contentResolver.openOutputStream(destino, "w")!!.use { salida ->
-                        temporal.inputStream().use { it.copyTo(salida, 1024 * 1024) }
-                    }
+                } else {
+                    Editor(this, videos, carpeta).editar(archivo.cortes, opciones, salida.fileDescriptor, { cancelado }, avisar)
                 }
             }
+            carpeta.deleteRecursively()
             contentResolver.update(destino, ContentValues().apply { put(MediaStore.Video.Media.IS_PENDING, 0) }, null, null)
             return Estado.Listo(destino, nombre, resultado, (SystemClock.elapsedRealtime() - comienzo) / 1000)
         } catch (e: Exception) {
             contentResolver.delete(destino, null, null) // no dejar un video a medias
+            if (e is Cancelado) carpeta.deleteRecursively()
             throw e
-        } finally {
-            temporal.delete()
         }
     }
 

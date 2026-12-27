@@ -32,6 +32,7 @@ Hay dos modos, y la app elige según lo que pongas:
 | `Edicion.kt` | Calcula los fundidos y reparte las canciones. |
 | `Cortador.kt` | Modo rápido: copia los trozos al video nuevo. |
 | `Editor.kt` | Crea el video con transiciones y música, usando Media3. |
+| `Union.kt` | Pega las partes que hizo `Editor.kt` y les pone el sonido. |
 | `Progreso.kt` | Guarda en qué va el trabajo. |
 | `ServicioCorte.kt` | Trabaja en segundo plano y muestra la notificación. |
 | `MainActivity.kt` | La pantalla. Su diseño está en `res/layout/pantalla.xml`. |

@@ -49,4 +49,10 @@ class EdicionTest {
         assertTrue(repartirMusica(emptyList(), 5).isEmpty())
         assertTrue(repartirMusica(listOf(0L), 5).isEmpty())
     }
+
+    /** El brillo de la imagen en un momento del video final. */
+    private fun brillo(escenas: List<Escena>, momento: Long): Float {
+        val escena = escenas.lastOrNull { it.inicio <= momento } ?: return 1f
+        return nivel(momento - escena.inicio, escena.duracion, escena.entrada, escena.salida)
+    }
 }

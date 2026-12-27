@@ -77,6 +77,8 @@ class PruebaCompleta {
             esperar("el botón otra vez", 10) { cortar.isEnabled }
         }
 
+        if (caso == "editar") fallarYSeguir(cortar)
+
         // Mientras corta, apunta cuánta memoria llega a usar la app y cuánta le da el teléfono.
         val memoria = Runtime.getRuntime()
         var maxima = 0L
@@ -89,12 +91,23 @@ class PruebaCompleta {
             }
         }
         instrumentos.runOnMainSync { cortar.performClick() }
+        if (caso == "editarseis") {
+            // Salir de la app mientras trabaja, abrir otra y volver al final.
+            esperar("que avance", 60) { ((Progreso.estado as? Estado.Trabajando)?.porcentaje ?: 0) > 0 }
+            val telefono = UiDevice.getInstance(instrumentos)
+            telefono.pressHome()
+            telefono.executeShellCommand("am start -a android.settings.SETTINGS")
+        }
         esperar("el resultado", 600) { Progreso.estado is Estado.Listo || Progreso.estado is Estado.Fallo }
         medidor.interrupt()
         println("$caso: memoria usada ${maxima shr 20} MB de ${memoria.maxMemory() shr 20} MB")
         val final = Progreso.estado
         assertTrue("$final", final is Estado.Listo)
         final as Estado.Listo
+        if (caso == "editarseis") {
+            app.startActivity(Intent(app, MainActivity::class.java).addFlags(Intent.FLAG_ACTIVITY_NEW_TASK or Intent.FLAG_ACTIVITY_SINGLE_TOP))
+            Thread.sleep(1500)
+        }
         instrumentos.waitForIdleSync()
         foto(pantalla, "3-listo", R.id.panelListo)
         File(app.filesDir, "capitulos.txt").writeText(
@@ -102,6 +115,26 @@ class PruebaCompleta {
         )
         println("$caso: ${final.segundos} s, adelanto ${final.resultado.mayorAdelanto}")
         assertEquals(antes + 1, videosEnLaGaleria())
+    }
+
+    /** Hace fallar siempre la tercera parte y comprueba que las otras dos no se repiten al volver a cortar. */
+    private fun fallarYSeguir(cortar: Button) {
+        val partes = java.util.Collections.synchronizedList(mutableListOf<Pair<Int, Int>>())
+        Editor.esperas = listOf(300L, 300L, 300L)
+        Editor.averia = { parte, intento -> partes += parte to intento; parte == 2 }
+        instrumentos.runOnMainSync { cortar.performClick() }
+        esperar("que falle", 120) { Progreso.estado is Estado.Fallo }
+        assertTrue("${Progreso.estado}", "seguirá desde ahí" in (Progreso.estado as Estado.Fallo).mensaje)
+        assertEquals(listOf(0 to 0, 1 to 0, 2 to 0, 2 to 1, 2 to 2, 2 to 3), partes.toList())
+        Thread.sleep(1500)
+        esperar("el botón otra vez", 10) { cortar.isEnabled }
+
+        // Ahora falla tres veces y luego sale bien. Las partes 0 y 1 ya estaban hechas. Corta cortaElVideo.
+        partes.clear()
+        Editor.averia = { parte, intento ->
+            assertTrue("La parte $parte ya estaba hecha", parte >= 2)
+            parte == 2 && intento < 3
+        }
     }
 
     /** Al girar el teléfono, Android crea la pantalla de nuevo. No debe perderse ningún video. */
