@@ -32,6 +32,13 @@ def cuadros(archivo, desde, dura):
     return np.frombuffer(crudo, np.uint8).reshape(-1, H, W * 3).astype(np.float32)
 
 
+def luz(archivo, desde, dura):
+    """Solo la luz de cada punto, sin color: no depende de la norma de color que anote cada compresor."""
+    crudo = correr("ffmpeg", "-v", "error", "-ss", f"{desde:.3f}", "-i", archivo, "-t", f"{dura:.3f}", "-map", "0:v",
+                   "-vf", f"fps=30,extractplanes=y,scale={W}:{H}:flags=area", "-f", "rawvideo", "-pix_fmt", "gray", "-")
+    return np.frombuffer(crudo, np.uint8).reshape(-1, H, W).astype(np.float32)
+
+
 def sonido(archivo, desde, dura):
     crudo = correr("ffmpeg", "-v", "error", "-ss", f"{desde:.3f}", "-i", archivo, "-t", f"{dura:.3f}", "-map", "0:a",
                    "-ac", "1", "-ar", str(R), "-f", "s16le", "-")
@@ -80,6 +87,7 @@ assert abs(dura - total) < 0.15
 assert [int(l.split()[0]) / 1e6 for l in open(capitulos_txt, encoding="utf-8")] == capitulos
 
 nuevo = cuadros(resultado, 0, total + 1)
+luces = luz(resultado, 0, total + 1)
 mezcla = sonido(resultado, 0, total + 1)
 fallos, base = [], 0
 for a, b, _, archivo in cortes:
@@ -119,7 +127,7 @@ for a, b, _, archivo in cortes:
         if abs(k / R) > 0.033:
             fallos.append("sonido")
     # Al saltar a la mitad de una parte también se tiene que ver bien.
-    salto = np.abs(cuadros(resultado, base + (b - a) // 2, 0.5)[5] - nuevo[(base + (b - a) // 2) * 30 + 5]).mean()
+    salto = np.abs(luz(resultado, base + (b - a) // 2, 0.5)[5] - luces[(base + (b - a) // 2) * 30 + 5]).mean()
     texto += f"; al saltar cambia {salto:.1f}"
     if salto > 3:
         fallos.append("saltar")
