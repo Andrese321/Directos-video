@@ -11,6 +11,7 @@ un solo MP4 con las partes en orden. Todo pasa en el teléfono: la app no usa in
 1. Pega los cortes o abre el archivo.
 2. Elige el directo que descargaste.
    ¿Son varios directos? Pulsa **Añadir otro video**: cada uno lleva sus cortes, y se unen en orden.
+   ¿El video ya está editado? Deja los cortes vacíos: se usa entero y solo se le pone la intro, la outro o la música.
 3. Si quieres, añade canciones de fondo y ajusta su volumen. Suenan en orden; si no alcanzan, se repiten.
 4. Revisa la lista y pulsa **Cortar**. Puedes apagar la pantalla.
 5. El video queda en `Movies/Cortes`. Copia los capítulos para YouTube.

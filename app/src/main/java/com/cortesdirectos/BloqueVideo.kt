@@ -33,7 +33,7 @@ class BloqueVideo(val vista: View) {
     fun titular(numero: Int, hayVarios: Boolean) {
         val cual = if (hayVarios) " del video $numero" else ""
         vista.findViewById<TextView>(R.id.tituloCortes).text = "1. Los cortes$cual"
-        vista.findViewById<TextView>(R.id.tituloDirecto).text = if (hayVarios) "2. El directo$cual" else "2. El directo"
+        vista.findViewById<TextView>(R.id.tituloDirecto).text = if (hayVarios) "2. El directo$cual" else "2. El video"
         botonQuitar.text = "Quitar el video $numero"
         botonQuitar.visibility = if (hayVarios) View.VISIBLE else View.GONE
     }

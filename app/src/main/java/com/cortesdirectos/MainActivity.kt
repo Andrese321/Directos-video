@@ -10,7 +10,6 @@ import android.net.Uri
 import android.os.Build
 import android.os.Bundle
 import android.provider.DocumentsContract
-import android.provider.OpenableColumns
 import android.view.View
 import android.view.ViewGroup
 import android.widget.Button
@@ -23,6 +22,9 @@ import android.widget.Toast
 import kotlin.concurrent.thread
 
 /** Una canción de fondo elegida por la persona. */
+/** La intro o la outro. Se recuerda para los próximos videos. */
+private data class Extra(val uri: Uri, val nombre: String, val duracion: Long)
+
 private data class Cancion(val uri: Uri, val nombre: String, val duracion: Long)
 
 /** La única pantalla: cortes, video, revisar y cortar. */
@@ -36,6 +38,8 @@ class MainActivity : Activity() {
 
     private val bloques = mutableListOf<BloqueVideo>() // casi siempre uno solo
     private val canciones = mutableListOf<Cancion>()
+    private var intro: Extra? = null
+    private var outro: Extra? = null
     private var estabaTrabajando = false
 
     override fun onCreate(guardado: Bundle?) {
@@ -60,6 +64,13 @@ class MainActivity : Activity() {
             canciones.clear()
             revisar()
         }
+        findViewById<Button>(R.id.botonIntro).setOnClickListener { elegir("video/*", PEDIR_INTRO) }
+        findViewById<Button>(R.id.botonOutro).setOnClickListener { elegir("video/*", PEDIR_OUTRO) }
+        findViewById<Button>(R.id.botonQuitarIntro).setOnClickListener { ponerExtra(null, esIntro = true) }
+        findViewById<Button>(R.id.botonQuitarOutro).setOnClickListener { ponerExtra(null, esIntro = false) }
+        val recordados = getPreferences(MODE_PRIVATE)
+        recordados.getString("intro", null)?.let { ponerExtra(Uri.parse(it), esIntro = true) }
+        recordados.getString("outro", null)?.let { ponerExtra(Uri.parse(it), esIntro = false) }
         transiciones.setOnCheckedChangeListener { _, _ -> revisar() }
         volumen.setOnSeekBarChangeListener(object : SeekBar.OnSeekBarChangeListener {
             override fun onProgressChanged(barra: SeekBar?, valor: Int, tocada: Boolean) = revisar()
@@ -144,6 +155,11 @@ class MainActivity : Activity() {
             return
         }
         val uri = datos.data ?: return
+        if (codigo == PEDIR_INTRO || codigo == PEDIR_OUTRO) {
+            runCatching { contentResolver.takePersistableUriPermission(uri, Intent.FLAG_GRANT_READ_URI_PERMISSION) }
+            ponerExtra(uri, codigo == PEDIR_INTRO)
+            return
+        }
         // El código lleva dentro para qué video era: 2 es el primero, 12 el segundo...
         val indice = codigo / 10
         if (indice !in bloques.indices) return
@@ -183,7 +199,7 @@ class MainActivity : Activity() {
         bloque.nombreVideo.text = "Leyendo el video…"
         revisar()
         thread {
-            val nombre = nombreDe(uri)
+            val nombre = nombreDe(this, uri)
             val duracion = duracionDe(uri)
             runOnUiThread {
                 if (bloque.video == uri) {
@@ -197,10 +213,32 @@ class MainActivity : Activity() {
         }
     }
 
+    /** Pone, cambia o quita (con null) la intro o la outro, y lo recuerda para la próxima vez. */
+    fun ponerExtra(uri: Uri?, esIntro: Boolean) {
+        val clave = if (esIntro) "intro" else "outro"
+        thread {
+            val duracion = uri?.let(::duracionDe) ?: 0
+            val extra = if (uri != null && duracion > 0) Extra(uri, nombreDe(this, uri), duracion) else null
+            runOnUiThread {
+                if (uri != null && extra == null) avisar("No pude abrir la $clave. Elígela otra vez.")
+                if (esIntro) intro = extra else outro = extra
+                getPreferences(MODE_PRIVATE).edit().putString(clave, extra?.uri?.toString()).apply()
+                revisar()
+            }
+        }
+    }
+
+    /** Lo que dura el video sin contar la intro ni la outro. */
+    private fun duracionDelCuerpo(): Long =
+        if (usaVideoEntero()) bloques[0].duracion ?: 0 else leerVarios(bloques.map { it.texto }).duracion
+
+    /** Si no hay cortes, se usa el video entero. */
+    private fun usaVideoEntero() = bloques.size == 1 && bloques[0].texto.isBlank()
+
     /** Añade canciones al final de la lista, en el orden en que llegan. */
     fun agregarCanciones(uris: List<Uri>) {
         thread {
-            val leidas = uris.map { Cancion(it, nombreDe(it), duracionDe(it) ?: 0) }
+            val leidas = uris.map { Cancion(it, nombreDe(this, it), duracionDe(it) ?: 0) }
             runOnUiThread {
                 canciones += leidas.filter { it.duracion > 0 }
                 leidas.filter { it.duracion <= 0 }.forEach { avisar("No pude leer «${it.nombre}».") }
@@ -225,9 +263,9 @@ class MainActivity : Activity() {
     /** Cambia la lista por canciones al azar de la carpeta, las justas para cubrir el video. */
     private fun ponerCancionesAlAzar() {
         val carpeta = carpetaGuardada() ?: return
-        val total = leerVarios(bloques.map { it.texto }).duracion
+        val total = duracionDelCuerpo()
         if (total == 0L) {
-            avisar("Pega primero los cortes, para saber cuánta música hace falta.")
+            avisar("Pon primero los cortes o el video, para saber cuánta música hace falta.")
             return
         }
         val boton = findViewById<Button>(R.id.botonAlAzar)
@@ -274,12 +312,6 @@ class MainActivity : Activity() {
         return encontradas
     }
 
-    private fun nombreDe(uri: Uri): String = runCatching {
-        contentResolver.query(uri, arrayOf(OpenableColumns.DISPLAY_NAME), null, null, null)?.use {
-            if (it.moveToFirst()) it.getString(0) else null
-        }
-    }.getOrNull() ?: uri.lastPathSegment ?: "Sin nombre"
-
     private fun duracionDe(uri: Uri): Long? = runCatching {
         val lector = MediaMetadataRetriever()
         try {
@@ -290,7 +322,9 @@ class MainActivity : Activity() {
         }
     }.getOrNull()
 
-    private fun opciones() = Opciones(transiciones.isChecked, canciones.map { it.uri.toString() }, volumen.progress)
+    private fun opciones() = Opciones(
+        transiciones.isChecked, canciones.map { it.uri.toString() }, volumen.progress, intro?.uri?.toString(), outro?.uri?.toString()
+    )
 
     /** Dice qué canciones hay y si alcanzan para todo el video. */
     private fun textoDeMusica(duracionFinal: Long): String {
@@ -323,11 +357,16 @@ class MainActivity : Activity() {
             if (hayVarios && suyos.isEmpty()) problemas += "Faltan los cortes del $cual."
             if (hayVarios && bloque.video == null) problemas += "Falta elegir el directo del $cual."
         }
+        val entero = usaVideoEntero()
+        val hayAlgoQueHacer = intro != null || outro != null || canciones.isNotEmpty()
         resumen.text = when {
+            entero && bloques[0].duracion == null -> "Aquí verás la lista de partes antes de cortar."
+            entero && !hayAlgoQueHacer -> "Pega los cortes. O, para usar el video entero, elige una intro, una outro o música que ponerle."
+            entero -> "Se usará el video entero.\n\n" + conExtras("Tu video · ${comoReloj(duracionDelCuerpo())}")
             bloques.all { it.texto.isBlank() } -> "Aquí verás la lista de partes antes de cortar."
             problemas.isNotEmpty() -> "Hay que corregir esto:\n\n" + problemas.joinToString("\n")
             archivo.cortes.isEmpty() -> "No encontré cortes. Deben ser así:\n0:03:22 - 0:04:21 | Descripción"
-            else -> listaDePartes(archivo)
+            else -> conExtras(listaDePartes(archivo))
         }
         val hayMusica = canciones.isNotEmpty()
         val hayCarpeta = carpetaGuardada() != null
@@ -337,15 +376,31 @@ class MainActivity : Activity() {
             else -> "Poner canciones al azar de mi carpeta"
         }
         findViewById<View>(R.id.botonCambiarCarpeta).visibility = if (hayCarpeta) View.VISIBLE else View.GONE
-        findViewById<TextView>(R.id.listaCanciones).text = textoDeMusica(archivo.duracion)
+        findViewById<TextView>(R.id.listaCanciones).text = textoDeMusica(duracionDelCuerpo())
         findViewById<View>(R.id.panelVolumen).visibility = if (hayMusica) View.VISIBLE else View.GONE
         findViewById<TextView>(R.id.textoVolumen).text = "Volumen de la música: ${volumen.progress} %"
         findViewById<TextView>(R.id.explicacionModo).text =
-            if (opciones().soloCopiar(bloques.size)) "Modo rápido: suele tardar menos de dos minutos, pero cada parte puede empezar unos segundos antes."
+            if (entero) "Tu video no se vuelve a comprimir: casi siempre se copia tal cual, sin perder calidad, y tarda poco."
+            else if (opciones().soloCopiar(bloques.size)) "Modo rápido: suele tardar menos de dos minutos, pero cada parte puede empezar unos segundos antes."
             else "Los cortes quedan exactos. Tarda más, porque hay que crear el video de nuevo."
-        botonCortar.isEnabled = problemas.isEmpty() && archivo.cortes.isNotEmpty() &&
+        mostrarExtra(intro, "intro", R.id.textoIntro, R.id.botonIntro, R.id.botonQuitarIntro)
+        mostrarExtra(outro, "outro", R.id.textoOutro, R.id.botonOutro, R.id.botonQuitarOutro)
+        botonCortar.text = if (entero) "Crear el video" else "Cortar"
+        botonCortar.isEnabled = problemas.isEmpty() && (archivo.cortes.isNotEmpty() || entero && hayAlgoQueHacer) &&
             bloques.all { it.duracion != null } && Progreso.estado !is Estado.Trabajando
     }
+
+    private fun mostrarExtra(extra: Extra?, cual: String, texto: Int, boton: Int, quitar: Int) {
+        findViewById<TextView>(texto).text =
+            if (extra == null) "Sin $cual." else "${cual.replaceFirstChar { it.uppercase() }}: ${extra.nombre} (${comoReloj(extra.duracion)})"
+        findViewById<Button>(boton).text = if (extra == null) "Elegir una $cual" else "Cambiar la $cual"
+        findViewById<View>(quitar).visibility = if (extra == null) View.GONE else View.VISIBLE
+    }
+
+    /** Añade la intro y la outro a la lista que se revisa antes de cortar. */
+    private fun conExtras(lista: String): String = listOfNotNull(
+        intro?.let { "INTRO · ${comoReloj(it.duracion)}" }, lista, outro?.let { "OUTRO · ${comoReloj(it.duracion)}" }
+    ).joinToString("\n\n")
 
     private fun listaDePartes(archivo: ArchivoDeCortes): String = buildString {
         append("${archivo.cortes.size} partes · unos ${comoReloj(archivo.duracion)} en total\n")
@@ -385,13 +440,15 @@ class MainActivity : Activity() {
         if (listo != null) {
             val exactitud = listo.resultado.mayorAdelanto?.let {
                 "El corte que más se adelantó: ${"%.1f".format(it / SEGUNDO.toDouble())} s."
-            } ?: "Los cortes son exactos."
+            } ?: if (usaVideoEntero()) "" else "Los cortes son exactos."
             findViewById<TextView>(R.id.textoListo).text =
                 "¡Listo! Tu video dura ${comoReloj(listo.resultado.duracion)}.\n" +
                     "Está en la galería, carpeta Movies/Cortes.\n" +
                     "Tardó ${comoReloj(listo.segundos * SEGUNDO)}. $exactitud"
             val capitulos = textoDeCapitulos(listo.resultado.capitulos)
             findViewById<TextView>(R.id.capitulos).text = capitulos
+            val siHay = if (capitulos.isEmpty()) View.GONE else View.VISIBLE
+            listOf(R.id.tituloCapitulos, R.id.capitulos, R.id.botonCopiar).forEach { findViewById<View>(it).visibility = siHay }
             findViewById<Button>(R.id.botonCopiar).setOnClickListener {
                 getSystemService(ClipboardManager::class.java).setPrimaryClip(ClipData.newPlainText("Capítulos", capitulos))
                 avisar("Capítulos copiados")
@@ -423,5 +480,7 @@ class MainActivity : Activity() {
         const val PEDIR_VIDEO = 2
         const val PEDIR_CANCIONES = 3
         const val PEDIR_CARPETA = 4
+        const val PEDIR_INTRO = 5
+        const val PEDIR_OUTRO = 6
     }
 }

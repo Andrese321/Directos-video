@@ -3,18 +3,34 @@ package com.cortesdirectos
 // Las cuentas de las transiciones y de la música. Aquí todavía no se toca el video.
 
 /** Lo que eliges en la pantalla, además de los cortes. */
-data class Opciones(val transiciones: Boolean, val canciones: List<String>, val volumenMusica: Int) {
+data class Opciones(
+    val transiciones: Boolean,
+    val canciones: List<String>,
+    val volumenMusica: Int,
+    val intro: String? = null,
+    val outro: String? = null,
+) {
     /**
      * Sin transiciones ni música basta con copiar, que es mucho más rápido.
      * Con varios videos no: cada uno puede venir comprimido de otra forma, y pegados tal cual fallarían.
      */
-    fun soloCopiar(videos: Int): Boolean = !transiciones && canciones.isEmpty() && videos == 1
+    fun soloCopiar(videos: Int): Boolean = !transiciones && canciones.isEmpty() && videos == 1 && intro == null && outro == null
 }
 
 private const val FUNDIDO_ENTRE_PARTES = 200_000L // 0,2 s para oscurecer y otro tanto para aclarar
 private const val FUNDIDO_ENTRE_CAPITULOS = 500_000L
 private const val FUNDIDO_FINAL = 500_000L
 const val FUNDIDO_MUSICA = 3 * SEGUNDO
+
+/**
+ * Pone la intro delante y la outro detrás. Se cuentan como dos videos más, después de los [videos] elegidos.
+ * Llevan el nombre del capítulo que tienen al lado, para no aparecer en la lista de YouTube.
+ */
+fun conIntroYOutro(cortes: List<Corte>, videos: Int, intro: Long?, outro: Long?): List<Corte> = buildList {
+    if (intro != null) add(Corte(cortes.first().capitulo, 0, intro, "Intro", videos))
+    addAll(cortes)
+    if (outro != null) add(Corte(cortes.last().capitulo, 0, outro, "Outro", videos + if (intro != null) 1 else 0))
+}
 
 /** Una parte dentro del video final, con lo que duran sus fundidos al entrar y al salir. */
 data class Escena(val corte: Corte, val inicio: Long, val entrada: Long, val salida: Long) {

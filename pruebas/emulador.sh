@@ -13,11 +13,11 @@ adb install -r app/build/outputs/apk/androidTest/debug/app-debug-androidTest.apk
 adb shell pm grant $app android.permission.POST_NOTIFICATIONS 2>/dev/null || true
 df -h / | tail -1
 echo "Memoria por app: $(adb shell getprop dalvik.vm.heapgrowthlimit) normal, $(adb shell getprop dalvik.vm.heapsize) máximo"
-for n in $caso $caso-2; do
+for n in $caso $caso-2 $caso-intro $caso-outro; do
   [ -f "$videos/$n.mp4" ] || continue
   # -Z: sin comprimir, que un video ya viene comprimido.
   adb push -Z "$videos/$n.mp4" "/data/local/tmp/$n.mp4" >/dev/null
-  adb push "pruebas/$n.txt" "/data/local/tmp/$n.txt" >/dev/null
+  [ ! -f "pruebas/$n.txt" ] || adb push "pruebas/$n.txt" "/data/local/tmp/$n.txt" >/dev/null
 done
 adb push "$videos/cancion1.mp3" "$videos/cancion2.m4a" /data/local/tmp/ >/dev/null
 if [ $caso = carpeta ]; then
@@ -60,10 +60,10 @@ nombre=$(adb shell ls /sdcard/Movies/Cortes | tr -d '\r')
 adb pull "/sdcard/Movies/Cortes/$nombre" "$videos/cortado.mp4" >/dev/null
 echo "Resultado: $nombre"
 revisor=verificar.py
-case $caso in *edit*|mudo|carpeta|dos*)
+case $caso in *edit*|mudo|carpeta|dos*|*intro)
   revisor=verificar_edicion.py
   # Imagen para comparar a la vista: arriba el original, abajo el resultado.
-  desde=$(grep -m1 -oE '^[0-9]+:[0-9]+:[0-9]+' "pruebas/$caso.txt")
+  desde=$(grep -m1 -oE '^[0-9]+:[0-9]+:[0-9]+' "pruebas/$caso.txt" || echo 0)
   ffmpeg -v error -y -ss "$desde" -i "$videos/$caso.mp4" -i "$videos/cortado.mp4" -filter_complex \
     "[0:v]trim=start=1,scale=640:360,format=rgb24[a];[1:v]trim=start=1,scale=640:360,format=rgb24[b];[a][b]vstack" \
     -frames:v 1 resultado/4-comparar.png

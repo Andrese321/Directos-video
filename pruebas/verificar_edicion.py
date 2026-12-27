@@ -2,6 +2,7 @@
 
 Uso: verificar_edicion.py original.mp4 resultado.mp4 cortes.txt capitulos.txt
 Si hay un segundo video (original-2.mp4 con cortes-2.txt), sus partes van después.
+Si hay original-intro.mp4 y original-outro.mp4, van enteros delante y detrás. Sin cortes, se usa el video entero.
 Las canciones de prueba son un tono de 440 Hz (9 s) y otro de 660 Hz (6 s), al 20 % de volumen.
 """
 import os
@@ -58,6 +59,17 @@ for archivo, linea in ((v, l) for v, t in fuentes for l in open(t, encoding="utf
         cortes.append((seg(*g[:3]), seg(*g[3:]), capitulo, archivo))
     elif linea.strip():
         capitulo = linea.strip()
+largo = lambda f: round(float(correr("ffprobe", "-v", "error", "-show_entries", "format=duration", "-of", "csv=p=0", f)))
+entero = not cortes
+if entero:
+    cortes = [(0, largo(original), "", original)]
+cuerpo = sum(c[1] - c[0] for c in cortes)
+espera = 0  # cuándo empieza la música: después de la intro
+intro, outro = (original.replace(".mp4", f"-{x}.mp4") for x in ("intro", "outro"))
+if os.path.exists(intro):
+    espera = largo(intro)
+    cortes = [(0, espera, "", intro)] + cortes + [(0, largo(outro), "", outro)]
+    capitulos = [c + espera if c else 0 for c in capitulos]
 total = sum(c[1] - c[0] for c in cortes)
 
 dura = float(correr("ffprobe", "-v", "error", "-show_entries", "format=duration", "-of", "csv=p=0", resultado))
@@ -83,7 +95,8 @@ for a, b, _, archivo in cortes:
     texto = f"{os.path.basename(archivo)} parte {a}-{b}: imagen movida de {min(movidos)} a {max(movidos)} cuadros, diferencia {np.mean(parecido):.1f}"
     # Los compresores de video de los Android simulados cambian un poco el tono de los colores
     # muy vivos (cada versión hacia un lado). Aquí solo se detecta una imagen equivocada o rota.
-    if max(map(abs, movidos)) > 1 or np.mean(parecido) > 14:
+    # Un video entero se copia sin tocarlo: tiene que quedar idéntico.
+    if max(map(abs, movidos)) > 1 or np.mean(parecido) > (0.5 if entero and archivo == original else 14):
         fallos.append("imagen")
     # Brillo: normal en medio y oscuro en la unión.
     if base:
@@ -105,25 +118,34 @@ for a, b, _, archivo in cortes:
         # sonido, que dura 23,2 ms como mucho. Total: 32,8 ms, lo que dura un cuadro de imagen.
         if abs(k / R) > 0.033:
             fallos.append("sonido")
+    # Al saltar a la mitad de una parte también se tiene que ver bien.
+    salto = np.abs(cuadros(resultado, base + (b - a) // 2, 0.5)[5] - nuevo[(base + (b - a) // 2) * 30 + 5]).mean()
+    texto += f"; al saltar cambia {salto:.1f}"
+    if salto > 3:
+        fallos.append("saltar")
     print(texto)
     base += b - a
 
-# Música: 440 Hz durante 9 s, 660 Hz durante 6 s y vuelta a empezar. Al azar puede ir al revés.
-empieza_440 = tono(mezcla[:R], 440) > tono(mezcla[:R], 660)
-es_440 = lambda t: t % 15 < 9 if empieza_440 else t % 15 >= 6
-assert empieza_440 or "carpeta" in cortes_txt, "la primera canción no es la que toca"
-for t in range(total):
-    x = mezcla[t * R + R // 4: t * R + 3 * R // 4]
-    la, mi = tono(x, 440), tono(x, 660)
-    primera = es_440(t)
-    fuerte, otra = (la, mi) if primera else (mi, la)
-    ultimo = t >= total - 3
-    ok = fuerte > 3 * otra and (0.04 < fuerte < 0.2 or ultimo)
-    print(f"  segundo {t}: 440 Hz {la:.3f}, 660 Hz {mi:.3f}{'' if ok or ultimo else '  <-- MAL'}")
-    if not ok and not ultimo:
-        fallos.append("música")
-if tono(mezcla[int((total - 0.4) * R): int(total * R)], 440 if es_440(total - 1) else 660) > 0.03:
-    fallos.append("la música no se apaga al final")
+if not (entero and espera):  # el caso «solointro» no lleva música
+    musica = mezcla[espera * R:]
+    # Música: 440 Hz durante 9 s, 660 Hz durante 6 s y vuelta a empezar. Al azar puede ir al revés.
+    empieza_440 = tono(musica[:R], 440) > tono(musica[:R], 660)
+    es_440 = lambda t: t % 15 < 9 if empieza_440 else t % 15 >= 6
+    assert empieza_440 or "carpeta" in cortes_txt, "la primera canción no es la que toca"
+    for t in range(cuerpo):
+        x = musica[t * R + R // 4: t * R + 3 * R // 4]
+        la, mi = tono(x, 440), tono(x, 660)
+        primera = es_440(t)
+        fuerte, otra = (la, mi) if primera else (mi, la)
+        ultimo = t >= cuerpo - 3
+        ok = fuerte > 3 * otra and (0.04 < fuerte < 0.2 or ultimo)
+        print(f"  segundo {t}: 440 Hz {la:.3f}, 660 Hz {mi:.3f}{'' if ok or ultimo else '  <-- MAL'}")
+        if not ok and not ultimo:
+            fallos.append("música")
+    if tono(musica[int((cuerpo - 0.4) * R): int(cuerpo * R)], 440 if es_440(cuerpo - 1) else 660) > 0.03:
+        fallos.append("la música no se apaga al final")
+    if espera and max(tono(x, hz) for x in (mezcla[:(espera - 1) * R], mezcla[(espera + cuerpo) * R:]) for hz in (440, 660)) > 0.01:
+        fallos.append("la música suena en la intro o en la outro")
 
 assert not fallos, sorted(set(fallos))
 print("BIEN")

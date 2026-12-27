@@ -1,0 +1,8 @@
+PRUEBA CON INTRO
+
+Principio
+0:00:03 - 0:00:08 | Saludo
+0:00:21 - 0:00:25 | Mitad
+
+Final
+0:00:40 - 0:00:47 | Despedida

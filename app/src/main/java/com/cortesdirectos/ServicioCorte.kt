@@ -16,6 +16,7 @@ import android.os.IBinder
 import android.os.PowerManager
 import android.os.SystemClock
 import android.provider.MediaStore
+import android.provider.OpenableColumns
 import android.system.ErrnoException
 import android.system.OsConstants
 import android.util.Log
@@ -50,6 +51,8 @@ class ServicioCorte : Service() {
             transiciones = intent?.getBooleanExtra(TRANSICIONES, false) ?: false,
             canciones = intent?.getStringArrayListExtra(CANCIONES).orEmpty(),
             volumenMusica = intent?.getIntExtra(VOLUMEN, 20) ?: 20,
+            intro = intent?.getStringExtra(INTRO),
+            outro = intent?.getStringExtra(OUTRO),
         )
         if (videos.isEmpty() || videos.size != textos.size) {
             stopSelf()
@@ -59,7 +62,7 @@ class ServicioCorte : Service() {
         getSystemService(NotificationManager::class.java).createNotificationChannel(
             NotificationChannel(CANAL, "Avance del corte", NotificationManager.IMPORTANCE_LOW)
         )
-        val inicial = Estado.Trabajando(0, 1, leerVarios(textos).cortes.size, "Preparando", null)
+        val inicial = Estado.Trabajando(0, 1, leerVarios(textos).cortes.size.coerceAtLeast(1), "Preparando", null)
         Progreso.publicar(inicial)
         startForeground(1, notificacion(inicial), ServiceInfo.FOREGROUND_SERVICE_TYPE_DATA_SYNC)
 
@@ -97,7 +100,11 @@ class ServicioCorte : Service() {
     private fun trabajar(videos: List<Uri>, textos: List<String>, opciones: Opciones): Estado {
         val archivo = leerVarios(textos)
         val comienzo = SystemClock.elapsedRealtime()
-        val nombre = nombreDeArchivo(archivo.titulo) + ".mp4"
+        // Sin cortes se usa el video entero, y se conserva su nombre.
+        val titulo = archivo.titulo.ifEmpty {
+            if (archivo.cortes.isEmpty()) nombreDe(this, videos.first()).substringBeforeLast('.') + " editado" else ""
+        }
+        val nombre = nombreDeArchivo(titulo) + ".mp4"
         val datos = ContentValues().apply {
             put(MediaStore.Video.Media.DISPLAY_NAME, nombre)
             put(MediaStore.Video.Media.MIME_TYPE, "video/mp4")
@@ -112,7 +119,7 @@ class ServicioCorte : Service() {
         // Para calcular lo que falta: desde cuándo avanza y desde qué punto (puede haber partes ya hechas).
         var desde = comienzo
         var base = -1L
-        val avisar = { hecho: Long, total: Long, corte: Corte ->
+        val avisar = { hecho: Long, total: Long, parte: Int, partes: Int, descripcion: String ->
             val ahora = SystemClock.elapsedRealtime()
             if (base < 0 || hecho <= base) {
                 base = hecho
@@ -122,10 +129,7 @@ class ServicioCorte : Service() {
                 ultimoAviso = ahora
                 val pasado = ahora - desde
                 val restante = if (pasado > 2000) pasado * (total - hecho) / (hecho - base) / 1000 else null
-                val estado = Estado.Trabajando(
-                    (hecho * 100 / total).toInt(), archivo.cortes.indexOfFirst { it.inicio == corte.inicio && it.video == corte.video } + 1,
-                    archivo.cortes.size, corte.descripcion, restante,
-                )
+                val estado = Estado.Trabajando((hecho * 100 / total).toInt(), parte, partes, descripcion, restante)
                 Progreso.publicar(estado)
                 getSystemService(NotificationManager::class.java).notify(1, notificacion(estado))
             }
@@ -136,7 +140,9 @@ class ServicioCorte : Service() {
         try {
             val resultado = contentResolver.openFileDescriptor(destino, "rw")!!.use { salida ->
                 if (opciones.soloCopiar(videos.size)) {
-                    Cortador(this, videos.first()).cortar(archivo.cortes, salida.fileDescriptor, { cancelado }, avisar)
+                    Cortador(this, videos.first()).cortar(archivo.cortes, salida.fileDescriptor, { cancelado }) { hecho, total, corte ->
+                        avisar(hecho, total, archivo.cortes.indexOf(corte) + 1, archivo.cortes.size, corte.descripcion)
+                    }
                 } else {
                     Editor(this, videos, carpeta).editar(archivo.cortes, opciones, salida.fileDescriptor, { cancelado }, avisar)
                 }
@@ -193,6 +199,8 @@ class ServicioCorte : Service() {
         private const val TRANSICIONES = "transiciones"
         private const val CANCIONES = "canciones"
         private const val VOLUMEN = "volumen"
+        private const val INTRO = "intro"
+        private const val OUTRO = "outro"
         private const val CANCELAR = "cancelar"
 
         fun intentCortar(contexto: Context, videos: List<Uri>, textos: List<String>, opciones: Opciones): Intent =
@@ -202,10 +210,12 @@ class ServicioCorte : Service() {
                 .putExtra(TRANSICIONES, opciones.transiciones)
                 .putStringArrayListExtra(CANCIONES, ArrayList(opciones.canciones))
                 .putExtra(VOLUMEN, opciones.volumenMusica)
+                .putExtra(INTRO, opciones.intro)
+                .putExtra(OUTRO, opciones.outro)
                 .addFlags(Intent.FLAG_GRANT_READ_URI_PERMISSION)
                 .apply {
-                    // Pasa el permiso para leer cada video y cada canción.
-                    (videos + opciones.canciones.map(Uri::parse)).forEach { uri ->
+                    // Pasa el permiso para leer cada archivo elegido.
+                    (videos + (opciones.canciones + listOfNotNull(opciones.intro, opciones.outro)).map(Uri::parse)).forEach { uri ->
                         clipData?.addItem(ClipData.Item(uri)) ?: run { clipData = ClipData.newRawUri("archivos", uri) }
                     }
                 }
@@ -214,3 +224,10 @@ class ServicioCorte : Service() {
             Intent(contexto, ServicioCorte::class.java).setAction(CANCELAR)
     }
 }
+
+/** El nombre de un archivo del teléfono. */
+fun nombreDe(contexto: Context, uri: Uri): String = runCatching {
+    contexto.contentResolver.query(uri, arrayOf(OpenableColumns.DISPLAY_NAME), null, null, null)?.use {
+        if (it.moveToFirst()) it.getString(0) else null
+    }
+}.getOrNull() ?: uri.lastPathSegment ?: "Sin nombre"

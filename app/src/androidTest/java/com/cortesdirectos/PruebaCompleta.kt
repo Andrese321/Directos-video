@@ -30,7 +30,7 @@ class PruebaCompleta {
     private val instrumentos = InstrumentationRegistry.getInstrumentation()
     private val app = instrumentos.targetContext
     private val caso = InstrumentationRegistry.getArguments().getString("caso")!!
-    private val edita = "edit" in caso || caso == "mudo" || caso == "carpeta" || caso.startsWith("dos")
+    private val edita = "edit" in caso || caso == "mudo" || caso == "carpeta" || caso.startsWith("dos") || caso.endsWith("intro")
     private val coleccion = MediaStore.Video.Media.getContentUri(MediaStore.VOLUME_EXTERNAL_PRIMARY)
 
     @Test fun cortaElVideo() {
@@ -40,6 +40,10 @@ class PruebaCompleta {
         app.contentResolver.delete(coleccion, null, null)
         val video = meterEnLaGaleria(caso)
         val segundo = if (caso.startsWith("dos")) meterEnLaGaleria("$caso-2") else null
+        // «conintro» lleva cortes y música. «solointro» usa el video entero, sin cortes ni música.
+        val intro = if (caso.endsWith("intro")) meterEnLaGaleria("$caso-intro") else null
+        val outro = if (caso.endsWith("intro")) meterEnLaGaleria("$caso-outro") else null
+        val conMusica = edita && caso != "carpeta" && caso != "solointro"
         val antes = videosEnLaGaleria()
         val pantalla = instrumentos.startActivitySync(
             Intent(app, MainActivity::class.java).addFlags(Intent.FLAG_ACTIVITY_NEW_TASK)
@@ -56,14 +60,21 @@ class PruebaCompleta {
                 pantalla.usarVideo(segundo, 1)
             }
             pantalla.findViewById<Switch>(R.id.transiciones).isChecked = edita
-            if (edita && caso != "carpeta") pantalla.agregarCanciones(listOf("cancion1.mp3", "cancion2.m4a").map(::meterCancion))
+            if (intro != null) pantalla.ponerExtra(intro, esIntro = true)
+            if (outro != null) pantalla.ponerExtra(outro, esIntro = false)
+            if (conMusica) pantalla.agregarCanciones(listOf("cancion1.mp3", "cancion2.m4a").map(::meterCancion))
         }
         esperar("el botón Cortar", 20) { cortar.isEnabled }
+        if (intro != null) {
+            val textos = listOf(R.id.textoIntro, R.id.textoOutro).map { pantalla.findViewById<TextView>(it) }
+            esperar("la intro y la outro", 20) { textos.all { "directo-" in it.text } }
+            foto(pantalla, "2-avance", R.id.textoIntro)
+        }
         if (segundo != null) {
             foto(pantalla, "2-avance", R.id.botonOtroVideo)
         }
         if (caso == "carpeta") elegirCarpeta(pantalla)
-        if (edita) esperar("las canciones", 20) { "cancion2" in pantalla.findViewById<TextView>(R.id.listaCanciones).text }
+        if (conMusica || caso == "carpeta") esperar("las canciones", 20) { "cancion2" in pantalla.findViewById<TextView>(R.id.listaCanciones).text }
         foto(pantalla, "1-revisar", if (edita) R.id.botonElegirVideo else R.id.textoCortes)
 
         if (caso == "largo" || caso == "seis" || caso == "editar") {

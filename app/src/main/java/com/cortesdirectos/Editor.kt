@@ -1,6 +1,7 @@
 package com.cortesdirectos
 
 import android.content.Context
+import android.media.MediaFormat
 import android.media.MediaMetadataRetriever
 import android.net.Uri
 import android.os.Handler
@@ -20,6 +21,7 @@ import androidx.media3.common.util.UnstableApi
 import androidx.media3.effect.Presentation
 import androidx.media3.effect.RgbMatrix
 import androidx.media3.exoplayer.mediacodec.MediaCodecSelector
+import androidx.media3.transformer.AudioEncoderSettings
 import androidx.media3.transformer.Composition
 import androidx.media3.transformer.DefaultAssetLoaderFactory
 import androidx.media3.transformer.DefaultDecoderFactory
@@ -56,66 +58,113 @@ class Editor(private val contexto: Context, private val videos: List<Uri>, priva
 
     /** Por dónde va dentro de la parte actual. Lo actualiza el efecto de brillo en cada cuadro. */
     @Volatile private var momentoActual = 0L
+    @Volatile private var cuentaSonido = Cuenta()
 
+    /** Los videos elegidos y, detrás, la intro y la outro si las hay. */
+    private lateinit var fuentes: List<Uri>
+
+    /** Si [cortes] está vacío, usa el primer video entero. */
     fun editar(
         cortes: List<Corte>,
         opciones: Opciones,
         salida: FileDescriptor,
         cancelado: () -> Boolean,
-        avance: (hecho: Long, total: Long, corte: Corte) -> Unit,
+        avance: (hecho: Long, total: Long, parte: Int, partes: Int, descripcion: String) -> Unit,
     ): Resultado {
         val datos = videos.mapIndexed { i, uri ->
             val cual = if (videos.size > 1) "video ${i + 1}" else "video"
             leerDatos(uri)?.also { comprobarDuracion(cortes.filter { corte -> corte.video == i }, it.duracion, cual) }
                 ?: throw ErrorDeCorte("No pude abrir el $cual. Comprueba que esté en el teléfono y sea MP4.")
-        }
+        }.toMutableList()
+        // La intro y la outro se adaptan al video, no al revés.
         val calidad = datos.maxOf { it.calidad }
-        // Con varios videos, todos al tamaño del más grande.
-        val tamano = if (videos.size > 1) datos.maxBy { it.ancho * it.alto }.let { Size(it.ancho, it.alto) } else null
-        val ajustados = cortes.map { it.copy(fin = it.fin.coerceAtMost(datos[it.video].duracion)) }
-        val escenas = montar(ajustados, opciones.transiciones)
-        val total = escenas.sumOf { it.duracion }
+        val grande = datos.maxBy { it.ancho * it.alto }
+        val (intro, outro) = listOf("intro" to opciones.intro, "outro" to opciones.outro).map { (cual, uri) ->
+            uri?.let { leerDatos(Uri.parse(it))?.takeIf { d -> d.duracion > 0 } ?: throw ErrorDeCorte("No pude abrir la $cual. Elígela otra vez.") }
+        }
+        datos += listOfNotNull(intro, outro)
+        fuentes = videos + listOfNotNull(opciones.intro, opciones.outro).map(Uri::parse)
+        // Si todo sale de un solo video, ya tiene un solo tamaño.
+        val tamano = if (fuentes.size > 1) Size(grande.ancho, grande.alto) else null
+
+        val cuerpo = cortes.map { it.copy(fin = it.fin.coerceAtMost(datos[it.video].duracion)) }
+            .ifEmpty { listOf(Corte("", 0, datos[0].duracion, "El video entero")) }
+        val ajustados = conIntroYOutro(cuerpo, videos.size, intro?.duracion, outro?.duracion)
+        // Un video entero se copia tal cual: es mucho más rápido y no pierde calidad.
+        val copiar = cortes.isEmpty() && sePuedeCopiar(videos[0])
+        fun seCopia(corte: Corte) = copiar && corte.video == 0
+        val escenas = montar(ajustados, opciones.transiciones).map { if (seCopia(it.corte)) it.copy(entrada = 0, salida = 0) else it }
+        val duracion = escenas.sumOf { it.duracion }
 
         // El nombre de cada archivo sale de lo que contiene: si algo cambia, el archivo viejo ya no se usa.
         val archivos = escenas.map { e ->
-            archivo("parte ${videos[e.corte.video]} ${e.corte.inicio} ${e.corte.fin} ${e.entrada} ${e.salida} $calidad $tamano")
+            archivo("parte ${fuentes[e.corte.video]} ${e.corte.inicio} ${e.corte.fin} ${e.entrada} ${e.salida} $calidad $tamano")
         }
         val haySonido = datos.any { it.tieneSonido } || opciones.canciones.isNotEmpty()
-        val sonido = archivo("sonido $videos $escenas $opciones")
+        val sonido = archivo("sonido $fuentes $escenas $opciones")
         carpeta.mkdirs()
         carpeta.listFiles()?.filter { it != sonido && it !in archivos }?.forEach { it.delete() }
 
-        // Durante un momento hay dos copias: las partes y el video final.
-        val necesario = 2 * (calidad + 200_000L) / 8 * (total / SEGUNDO) - archivos.distinct().sumOf { it.length() }
+        // Durante un momento hay dos copias: las partes y el video final. Lo que se copia solo ocupa una vez.
+        val porHacer = escenas.filter { !seCopia(it.corte) }.sumOf { it.duracion }
+        val necesario = 2 * (calidad + 200_000L) / 8 * (porHacer / SEGUNDO) - archivos.distinct().sumOf { it.length() } +
+            if (copiar) (tamanoDe(videos[0]) * 1.1).toLong() else 0
         if (carpeta.usableSpace < necesario) {
             throw ErrorDeCorte("Falta espacio: libera unos ${"%.1f".format(necesario / 1e9)} GB en el teléfono e inténtalo otra vez.")
         }
 
+        // El avance se mide en segundos de video por crear. El sonido va mucho más rápido: cuenta 20 veces menos.
+        val pesoSonido = if (haySonido) duracion / 20 else 0
+        val total = (pesoSonido + porHacer).coerceAtLeast(1)
         var hecho = escenas.indices.filter { archivos[it].exists() }.sumOf { escenas[it].duracion }
-        if (haySonido && !sonido.exists()) {
-            val aviso = escenas.first().corte.copy(descripcion = "Preparando el sonido")
-            insistir("el sonido", aviso, cancelado, { avance(hecho, total, it) }) { intento ->
-                exportar(componerSonido(escenas, opciones, total, datos), sonido, calidad, intento, false, cancelado) {
-                    avance(hecho, total, aviso)
+        if (haySonido) {
+            fun avisar(texto: String) =
+                avance(hecho + cuentaSonido.tiempo.toLong().coerceIn(0, duracion) / 20, total, 1, escenas.size, texto)
+            if (!sonido.exists()) {
+                insistir("el sonido", cancelado, ::avisar) { intento ->
+                    exportar(componerSonido(escenas, opciones, datos), sonido, calidad, intento, false, cancelado) {
+                        avisar("Preparando el sonido")
+                    }
                 }
             }
+            hecho += pesoSonido
         }
         escenas.forEachIndexed { i, escena ->
-            if (archivos[i].exists()) return@forEachIndexed
-            insistir("la parte ${i + 1}", escena.corte, cancelado, { avance(hecho, total, it) }) { intento ->
+            if (seCopia(escena.corte) || archivos[i].exists()) return@forEachIndexed
+            insistir("la parte ${i + 1}", cancelado, { avance(hecho, total, i + 1, escenas.size, it) }) { intento ->
                 momentoActual = 0
                 val averiar = averia?.invoke(i, intento) ?: false
                 exportar(componerImagen(escena, tamano), archivos[i], calidad, intento, averiar, cancelado) {
-                    avance(hecho + momentoActual.coerceIn(0, escena.duracion), total, escena.corte)
+                    val ahora = hecho + momentoActual.coerceIn(0, escena.duracion)
+                    avance(ahora, total, i + 1, escenas.size, escena.corte.descripcion)
                 }
             }
             hecho += escena.duracion
         }
 
-        val inicios = escenas.map { it.inicio }
-        unir(archivos, inicios, sonido.takeIf { haySonido }, salida, cancelado)
-        return Resultado(total, capitulosDe(ajustados, inicios), mayorAdelanto = null)
+        avance(total, total, escenas.size, escenas.size, "Uniendo todo")
+        val trozos = escenas.mapIndexed { i, escena ->
+            if (seCopia(escena.corte)) Trozo(escena.inicio, true) { abrirImagen(contexto, videos[0]) }
+            else Trozo(escena.inicio, false) { abrirArchivo(archivos[i]) }
+        }
+        unir(trozos, sonido.takeIf { haySonido }, salida, cancelado)
+        return Resultado(duracion, capitulosDe(ajustados, escenas.map { it.inicio }), mayorAdelanto = null)
     }
+
+    /** Solo se copian videos H.264 sin girar, que son casi todos. La intro se crea también en H.264. */
+    private fun sePuedeCopiar(video: Uri): Boolean = runCatching {
+        val lector = abrirImagen(contexto, video)
+        try {
+            val formato = lector.formatoElegido()
+            val girado = formato.containsKey(MediaFormat.KEY_ROTATION) && formato.getInteger(MediaFormat.KEY_ROTATION) != 0
+            formato.getString(MediaFormat.KEY_MIME) == MediaFormat.MIMETYPE_VIDEO_AVC && !girado && formato.containsKey("csd-0")
+        } finally {
+            lector.release()
+        }
+    }.getOrDefault(false)
+
+    private fun tamanoDe(video: Uri): Long =
+        runCatching { contexto.contentResolver.openFileDescriptor(video, "r")!!.use { it.statSize } }.getOrDefault(0)
 
     private fun archivo(contenido: String): File {
         val huella = MessageDigest.getInstance("SHA-1").digest(contenido.toByteArray()).joinToString("") { "%02x".format(it) }
@@ -123,7 +172,7 @@ class Editor(private val contexto: Context, private val videos: List<Uri>, priva
     }
 
     /** Hace un paso y, si falla, espera un poco y lo repite. Cada vez espera más. */
-    private fun insistir(paso: String, corte: Corte, cancelado: () -> Boolean, avisar: (Corte) -> Unit, hacer: (intento: Int) -> Unit) {
+    private fun insistir(paso: String, cancelado: () -> Boolean, avisar: (String) -> Unit, hacer: (intento: Int) -> Unit) {
         for (intento in 0..esperas.size) {
             try {
                 return hacer(intento)
@@ -145,7 +194,7 @@ class Editor(private val contexto: Context, private val videos: List<Uri>, priva
                 val hasta = SystemClock.elapsedRealtime() + esperas[intento]
                 while (SystemClock.elapsedRealtime() < hasta) {
                     if (cancelado()) throw Cancelado()
-                    avisar(corte.copy(descripcion = "Android interrumpió $paso. La app lo repite en un momento."))
+                    avisar("Android interrumpió $paso. La app lo repite en un momento.")
                     Thread.sleep(200)
                 }
             }
@@ -186,6 +235,7 @@ class Editor(private val contexto: Context, private val videos: List<Uri>, priva
                     .setEncoderFactory(
                         DefaultEncoderFactory.Builder(contexto)
                             .setRequestedVideoEncoderSettings(VideoEncoderSettings.Builder().setBitrate(calidad).build())
+                            .setRequestedAudioEncoderSettings(AudioEncoderSettings.Builder().setBitrate(192_000).build())
                             .build()
                     )
                     .addListener(object : Transformer.Listener {
@@ -238,7 +288,7 @@ class Editor(private val contexto: Context, private val videos: List<Uri>, priva
         // Si tiene otra forma, lleva bordes negros, sin deformarse.
         if (tamano != null) efectos += Presentation.createForWidthAndHeight(tamano.width, tamano.height, Presentation.LAYOUT_SCALE_TO_FIT)
         efectos += oscurecer
-        val parte = EditedMediaItem.Builder(recorte(videos[escena.corte.video], escena.corte.inicio, escena.corte.fin))
+        val parte = EditedMediaItem.Builder(recorte(fuentes[escena.corte.video], escena.corte.inicio, escena.corte.fin))
             .setRemoveAudio(true)
             .build()
         return Composition.Builder(EditedMediaItemSequence.Builder(parte).build())
@@ -247,10 +297,13 @@ class Editor(private val contexto: Context, private val videos: List<Uri>, priva
     }
 
     /** El sonido de todas las partes seguidas, mezclado con la música. */
-    private fun componerSonido(escenas: List<Escena>, opciones: Opciones, total: Long, datos: List<Datos>): Composition {
+    private fun componerSonido(escenas: List<Escena>, opciones: Opciones, datos: List<Datos>): Composition {
         val mudas = escenas.filter { !datos[it.corte.video].tieneSonido }
-        val silencio = if (mudas.isEmpty()) null else crearSilencio(mudas.maxOf { it.duracion })
-        val cuentaPartes = Cuenta()
+        // La música solo suena en el cuerpo del video: la intro y la outro traen su propio sonido.
+        val cuerpo = escenas.filter { it.corte.video < videos.size }
+        val antesDeLaMusica = cuerpo.first().inicio
+        val silencio = crearSilencio(maxOf(antesDeLaMusica, mudas.maxOfOrNull { it.duracion } ?: 0))
+        val cuentaPartes = Cuenta().also { cuentaSonido = it }
         val partes = escenas.mapIndexed { i, escena ->
             // Solo la primera parte: así todo el sonido se adelanta lo mismo que luego atrasa el compresor.
             val omitir = if (i == 0) SILENCIO_DEL_COMPRESOR else 0
@@ -260,7 +313,7 @@ class Editor(private val contexto: Context, private val videos: List<Uri>, priva
             }
             val fuente =
                 if (escena in mudas) recorte(Uri.fromFile(silencio), 0, escena.duracion)
-                else recorte(videos[escena.corte.video], escena.corte.inicio, escena.corte.fin)
+                else recorte(fuentes[escena.corte.video], escena.corte.inicio, escena.corte.fin)
             EditedMediaItem.Builder(fuente)
                 .setRemoveVideo(true)
                 .setEffects(Effects(listOf<AudioProcessor>(volumen), emptyList()))
@@ -273,10 +326,15 @@ class Editor(private val contexto: Context, private val videos: List<Uri>, priva
             val duraciones = canciones.mapIndexed { i, uri ->
                 leerDatos(uri)?.duracion?.takeIf { it > 0 } ?: throw ErrorDeCorte("No pude leer la canción ${i + 1}. Quítala o elige otra.")
             }
-            val turnos = repartirMusica(duraciones, total)
+            val turnos = repartirMusica(duraciones, cuerpo.sumOf { it.duracion })
             val cuentaMusica = Cuenta()
-            var inicio = 0L
-            val musica = turnos.mapIndexed { i, turno ->
+            var inicio = antesDeLaMusica
+            val espera = if (antesDeLaMusica == 0L) emptyList() else listOf(
+                EditedMediaItem.Builder(recorte(Uri.fromFile(silencio), 0, antesDeLaMusica))
+                    .setEffects(Effects(listOf<AudioProcessor>(Volumen(cuentaMusica, 0, antesDeLaMusica) { 0f }), emptyList()))
+                    .build()
+            )
+            val musica = espera + turnos.mapIndexed { i, turno ->
                 val final = if (i == turnos.lastIndex) FUNDIDO_MUSICA.coerceAtMost(turno.duracion) else 0
                 val volumen = Volumen(cuentaMusica, inicio, turno.duracion) { t -> opciones.volumenMusica / 100f * nivel(t, turno.duracion, 0, final) }
                 inicio += turno.duracion
@@ -351,7 +409,7 @@ class Editor(private val contexto: Context, private val videos: List<Uri>, priva
 private const val SILENCIO_DEL_COMPRESOR = 2048 + 1024
 
 /** Cuánto sonido lleva escrito una fila de partes o de canciones, en microsegundos. */
-private class Cuenta(var tiempo: Double = 0.0)
+private class Cuenta(@Volatile var tiempo: Double = 0.0)
 
 /**
  * Cambia el volumen a lo largo del tiempo y termina el sonido en el momento exacto.

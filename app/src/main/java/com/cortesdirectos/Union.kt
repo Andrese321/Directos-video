@@ -1,18 +1,20 @@
 package com.cortesdirectos
 
+import android.content.Context
 import android.media.MediaCodec
 import android.media.MediaExtractor
 import android.media.MediaFormat
 import android.media.MediaMuxer
+import android.net.Uri
 import java.io.File
 import java.io.FileDescriptor
 import java.nio.ByteBuffer
 
-/**
- * Pega las partes ya terminadas una detrás de otra y les pone el sonido. No comprime nada, así que es rápido.
- * [inicios] dice en qué momento del video final empieza cada parte.
- */
-fun unir(partes: List<File>, inicios: List<Long>, sonido: File?, salida: FileDescriptor, cancelado: () -> Boolean) {
+/** Un trozo del video final: en qué momento empieza y cómo se abre. [esOriginal]: es el video elegido, sin tocar. */
+class Trozo(val inicio: Long, val esOriginal: Boolean, val abrir: () -> MediaExtractor)
+
+/** Pega los trozos uno detrás de otro y les pone el sonido. No comprime nada, así que es rápido. */
+fun unir(trozos: List<Trozo>, sonido: File?, salida: FileDescriptor, cancelado: () -> Boolean) {
     var memoria = ByteBuffer.allocateDirect(1024 * 1024)
     val info = MediaCodec.BufferInfo()
     val muxer = MediaMuxer(salida, MediaMuxer.OutputFormat.MUXER_OUTPUT_MPEG_4)
@@ -35,33 +37,31 @@ fun unir(partes: List<File>, inicios: List<Long>, sonido: File?, salida: FileDes
     }
 
     try {
-        lectorSonido = sonido?.let(::abrirPista)
-        val pistaSonido = lectorSonido?.let { muxer.addTrack(it.getTrackFormat(0)) }
-        var pistaImagen = -1
-        var ajustes = emptyList<ByteBuffer>() // lo que el reproductor necesita saber para leer la imagen
+        lectorSonido = sonido?.let(::abrirArchivo)
+        val pistaSonido = lectorSonido?.let { muxer.addTrack(it.formatoElegido()) }
 
-        partes.forEachIndexed { i, parte ->
-            val lector = abrirPista(parte)
+        // Los «ajustes» son lo que el reproductor necesita saber para leer la imagen. El MP4 guarda unos solos.
+        val formatos = trozos.map { trozo -> trozo.abrir().run { formatoElegido().also { release() } } }
+        val ajustes = formatos.map { formato -> listOf("csd-0", "csd-1").mapNotNull { formato.getByteBuffer(it) } }
+        val formato = formatos[trozos.indexOfFirst { it.esOriginal }.coerceAtLeast(0)]
+        // Si los trozos se comprimieron con ajustes distintos, se repiten delante de cada cuadro completo.
+        // Así se ve bien también al saltar a cualquier minuto del video.
+        val hayVarios = ajustes.distinct().size > 1
+        if (formato.containsKey(MediaFormat.KEY_ROTATION)) muxer.setOrientationHint(formato.getInteger(MediaFormat.KEY_ROTATION))
+        val pistaImagen = muxer.addTrack(formato)
+        muxer.start()
+
+        trozos.forEachIndexed { i, trozo ->
+            val lector = trozo.abrir()
             try {
-                val formato = lector.getTrackFormat(0)
-                val suyos = listOf("csd-0", "csd-1").mapNotNull { formato.getByteBuffer(it) }
-                if (i == 0) {
-                    if (formato.containsKey(MediaFormat.KEY_ROTATION)) muxer.setOrientationHint(formato.getInteger(MediaFormat.KEY_ROTATION))
-                    pistaImagen = muxer.addTrack(formato)
-                    ajustes = suyos
-                    muxer.start()
-                }
-                // Si esta parte se comprimió con otros ajustes, se escriben delante de su primer cuadro.
-                var antes = if (suyos == ajustes) emptyList() else suyos
-                ajustes = suyos
                 while (lector.sampleTime >= 0) {
                     if (cancelado()) throw Cancelado()
-                    val tiempo = inicios[i] + lector.sampleTime
+                    val tiempo = trozo.inicio + lector.sampleTime
                     while (lectorSonido != null && lectorSonido.sampleTime in 0..tiempo) {
                         copiar(lectorSonido, pistaSonido!!, lectorSonido.sampleTime)
                     }
-                    copiar(lector, pistaImagen, tiempo, antes)
-                    antes = emptyList()
+                    val esClave = lector.sampleFlags and MediaExtractor.SAMPLE_FLAG_SYNC != 0
+                    copiar(lector, pistaImagen, tiempo, if (hayVarios && esClave) ajustes[i] else emptyList())
                 }
             } finally {
                 lector.release()
@@ -75,8 +75,17 @@ fun unir(partes: List<File>, inicios: List<Long>, sonido: File?, salida: FileDes
     }
 }
 
-/** Los archivos que hace Editor tienen una sola pista: o imagen o sonido. */
-private fun abrirPista(archivo: File) = MediaExtractor().apply {
+/** Abre un archivo hecho por Editor. Tienen una sola pista: o imagen o sonido. */
+fun abrirArchivo(archivo: File) = MediaExtractor().apply {
     setDataSource(archivo.path)
     selectTrack(0)
 }
+
+/** Abre la imagen de un video del teléfono. */
+fun abrirImagen(contexto: Context, video: Uri) = MediaExtractor().apply {
+    setDataSource(contexto, video, null)
+    selectTrack((0 until trackCount).first { getTrackFormat(it).getString(MediaFormat.KEY_MIME)?.startsWith("video/") == true })
+}
+
+/** El formato de la pista que se eligió al abrir. */
+fun MediaExtractor.formatoElegido(): MediaFormat = getTrackFormat(sampleTrackIndex)

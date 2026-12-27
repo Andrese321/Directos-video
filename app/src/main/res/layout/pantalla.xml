@@ -31,7 +31,15 @@
         <Button android:id="@+id/botonAgregarCanciones" style="@style/Boton" android:text="Añadir canciones una a una" />
         <Button android:id="@+id/botonCambiarCarpeta" style="@style/Boton" android:text="Usar otra carpeta" android:visibility="gone" />
 
-        <TextView style="@style/Paso" android:text="4. Revisa y corta" />
+        <TextView style="@style/Paso" android:text="4. Intro y outro (opcional)" />
+        <TextView android:id="@+id/textoIntro" style="@style/Texto" />
+        <Button android:id="@+id/botonIntro" style="@style/Boton" android:text="Elegir una intro" />
+        <Button android:id="@+id/botonQuitarIntro" style="@style/Boton" android:text="Quitar la intro" android:visibility="gone" />
+        <TextView android:id="@+id/textoOutro" style="@style/Texto" android:layout_marginTop="12dp" />
+        <Button android:id="@+id/botonOutro" style="@style/Boton" android:text="Elegir una outro" />
+        <Button android:id="@+id/botonQuitarOutro" style="@style/Boton" android:text="Quitar la outro" android:visibility="gone" />
+
+        <TextView style="@style/Paso" android:text="5. Revisa y corta" />
         <TextView android:id="@+id/resumen" style="@style/Texto" />
         <TextView android:id="@+id/textoFallo" style="@style/Texto" android:layout_marginTop="12dp"
             android:textColor="#D32F2F" android:textStyle="bold" android:visibility="gone" />
@@ -51,7 +59,7 @@
             android:layout_height="wrap_content" android:orientation="vertical" android:visibility="gone">
             <TextView android:id="@+id/textoListo" style="@style/Texto" android:layout_marginTop="16dp" />
             <Button android:id="@+id/botonVer" style="@style/Boton" android:text="Ver el video" />
-            <TextView style="@style/Paso" android:text="Capítulos para YouTube" />
+            <TextView android:id="@+id/tituloCapitulos" style="@style/Paso" android:text="Capítulos para YouTube" />
             <TextView android:id="@+id/capitulos" style="@style/Texto" android:textIsSelectable="true" />
             <Button android:id="@+id/botonCopiar" style="@style/Boton" android:text="Copiar los capítulos" />
         </LinearLayout>

@@ -31,6 +31,18 @@ class EdicionTest {
         assertTrue(!Opciones(false, emptyList(), 20).soloCopiar(2))
     }
 
+    @Test fun laIntroVaDelanteYLaOutroDetras() {
+        val cortes = leerCortes("Uno\n0:00:10 - 0:00:20 | a\n\nDos\n0:00:30 - 0:00:40 | b").cortes
+        val todo = conIntroYOutro(cortes, 1, 5 * SEGUNDO, 8 * SEGUNDO)
+        assertEquals(listOf(1, 0, 0, 2), todo.map { it.video })
+        val inicios = montar(todo, true).map { it.inicio }
+        assertEquals(listOf(0L, 5, 15, 25).map { it * SEGUNDO }, inicios)
+        // La intro es parte del primer capítulo: YouTube no acepta capítulos de menos de 10 segundos.
+        assertEquals(listOf(Capitulo(0, "Uno"), Capitulo(15 * SEGUNDO, "Dos")), capitulosDe(todo, inicios))
+        assertEquals(listOf(0, 1), conIntroYOutro(cortes.take(1), 1, null, 8 * SEGUNDO).map { it.video })
+        assertTrue(!Opciones(false, emptyList(), 20, intro = "x").soloCopiar(1))
+    }
+
     @Test fun sinTransicionesNoSeOscurece() {
         val escenas = montar(listOf(corte("A", 0, 5), corte("B", 9, 12)), false)
         assertTrue((0..8).all { brillo(escenas, it * SEGUNDO) == 1f })

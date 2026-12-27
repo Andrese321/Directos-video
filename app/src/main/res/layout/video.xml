@@ -9,7 +9,7 @@
         android:layout_width="match_parent"
         android:layout_height="wrap_content"
         android:gravity="top"
-        android:hint="Pega aquí el archivo de cortes"
+        android:hint="Pega aquí el archivo de cortes. ¿Tu video ya está editado? Déjalo vacío para usarlo entero."
         android:importantForAutofill="no"
         android:inputType="textMultiLine|textNoSuggestions"
         android:maxLines="6"
@@ -18,7 +18,7 @@
         android:textSize="14sp" />
     <Button android:id="@+id/botonAbrirCortes" style="@style/Boton" android:text="Abrir un archivo de cortes" />
 
-    <TextView android:id="@+id/tituloDirecto" style="@style/Paso" android:text="2. El directo" />
+    <TextView android:id="@+id/tituloDirecto" style="@style/Paso" android:text="2. El video" />
     <TextView android:id="@+id/nombreVideo" style="@style/Texto" android:text="Todavía no elegiste el video." />
     <Button android:id="@+id/botonElegirVideo" style="@style/Boton" android:text="Elegir el video" />
     <Button android:id="@+id/botonQuitarVideo" style="@style/Boton" android:text="Quitar este video" android:visibility="gone" />

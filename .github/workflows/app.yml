@@ -27,7 +27,7 @@ jobs:
       fail-fast: false
       matrix:
         android: [29, 34]
-        caso: [corto, largo, seis, editar, mudo, editarseis, carpeta, dos, dosmudo, doslargos]
+        caso: [corto, largo, seis, editar, mudo, editarseis, carpeta, dos, dosmudo, doslargos, conintro, solointro]
     steps:
       - uses: actions/checkout@v4
       - uses: actions/download-artifact@v4
