@@ -91,6 +91,7 @@ class PruebaCompleta {
             }
         }
         instrumentos.runOnMainSync { cortar.performClick() }
+        esperar("que empiece", 20) { Progreso.estado !is Estado.Fallo } // que no quede el fallo de antes
         if (caso == "editarseis") {
             // Salir de la app mientras trabaja, abrir otra y volver al final.
             esperar("que avance", 60) { ((Progreso.estado as? Estado.Trabajando)?.porcentaje ?: 0) > 0 }
